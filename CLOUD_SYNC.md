@@ -56,10 +56,11 @@ During an in-progress workout, after weight, reps and RPE are valid and committe
 for a set, a rest timer appears to the left of the target icon. It uses the lower
 bound of that exercise's target rest range, stays red until that time and turns
 green when reached. If a target has no usable rest duration, no timer is shown.
-Completing another set restarts the timer; completing the exercise's final set
-clears it. Timer start times are saved with the workout, so elapsed rest includes
-time spent in another app or after reloading. Starting over, finishing the
-workout or bailing the exercise clears its timer.
+Only one exercise timer can be active: completing a set in another exercise
+replaces the previous timer, and completing that exercise's final set clears the
+active timer. Timer start times are saved with the workout, so elapsed rest
+includes time spent in another app or after reloading. Starting over, finishing
+the workout or bailing the exercise clears its timer.
 
 ## Structural undo
 
