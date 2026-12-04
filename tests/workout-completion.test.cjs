@@ -175,12 +175,14 @@ test("equipment setup survives normalization, mirroring, isolated edits and undo
       setup: "Seat 4", sets: [{ planId: "set", weight: "80", reps: "8" }] }],
   });
   const weeks = [make(1), make(2), make(3)];
+  weeks[2].exercises[0].restTimer = { setId: "active-set", startedAt: 12345 };
   const before = JSON.parse(JSON.stringify({ workouts: weeks }));
   weeks[1].exercises[0].setup = "Seat 6";
   context.applyWorkoutPlanEdit(weeks[1], weeks);
   assert.equal(weeks[0].exercises[0].setup, "Seat 4");
   assert.equal(weeks[2].exercises[0].setup, "Seat 6");
   assert.equal(weeks[2].exercises[0].sets[0].weight, "80");
+  assert.deepEqual(weeks[2].exercises[0].restTimer, { setId: "active-set", startedAt: 12345 });
   const after = JSON.parse(JSON.stringify({ workouts: weeks }));
   const restored = context.restoreStructuralUndo({ before, after }, { workouts: weeks });
   assert.equal(restored.workouts.find((item) => item.week === 2).exercises[0].setup, "Seat 4");
@@ -190,6 +192,7 @@ test("equipment setup survives normalization, mirroring, isolated edits and undo
   context.syncWorkoutPlan(weeks[0], weeks, false);
   assert.equal(weeks[1].exercises[0].setup, "");
   assert.equal(weeks[2].exercises[0].setup, "Seat 6");
+  assert.deepEqual(weeks[2].exercises[0].restTimer, { setId: "active-set", startedAt: 12345 });
   assert.equal(context.normalizeWorkout({ exercises: [{ setup: 5 }] }).exercises[0].setup, "");
   assert.equal(context.normalizeWorkout({ exercises: [{ setup: "x".repeat(400) }] }).exercises[0].setup.length, 300);
   const newWeeks = [make(1)];
@@ -199,6 +202,7 @@ test("equipment setup survives normalization, mirroring, isolated edits and undo
   context.syncWorkoutPlan(newWeeks[0], newWeeks, true);
   assert.equal(newWeeks.length, 12);
   assert.equal(newWeeks[11].exercises[0].setup, "Seat 4");
+  assert.equal(newWeeks[11].exercises[0].restTimer, null);
 });
 test("exercise history includes logged days and blank Week 1 sets without changing state", () => {
   const exercise = { planId: "bench", name: "Bench", sets: [] };
@@ -305,6 +309,120 @@ function loadFunctions(context, names) {
   }
   return sandbox;
 }
+
+test("rest timers use target lower bounds, require a valid committed set and persist wall-clock starts", () => {
+  const firstSet = { id: "set-1", weight: "80", reps: "8", rpe: "8" };
+  const lastSet = { id: "set-2", weight: "85", reps: "6", rpe: "9" };
+  const exercise = {
+    id: "bench", name: "Bench", sets: [firstSet, lastSet],
+  };
+  const workout = {
+    id: "upper-1", title: "Upper day", week: 1, exercises: [exercise],
+  };
+  const context = loadFunctions({
+    WORKOUT_TARGETS: {
+      targets: {
+        "1:upper:1": { rest: "3-5 min", rest_seconds: "180-300" },
+      },
+    },
+    makeId: () => "generated",
+  }, [
+    "getFieldError", "findExerciseTarget", "getRestThresholdMs",
+    "isRestTimerSetComplete", "completeExerciseRestTimer",
+    "getExerciseRestElapsedMs", "normalizeWorkout",
+  ]);
+
+  assert.equal(context.getRestThresholdMs(workout, exercise), 180000);
+  assert.equal(context.isRestTimerSetComplete({ ...firstSet, rpe: "" }), false);
+  assert.equal(context.isRestTimerSetComplete({ ...firstSet, weight: "X" }), false);
+  assert.equal(context.completeExerciseRestTimer(workout, exercise, firstSet, 1000), true);
+  assert.deepEqual(JSON.parse(JSON.stringify(exercise.restTimer)), {
+    setId: "set-1", startedAt: 1000,
+  });
+  assert.equal(context.getExerciseRestElapsedMs(exercise, 5000), 4000);
+  assert.equal(context.completeExerciseRestTimer(workout, exercise, firstSet, 9000), false);
+  assert.equal(exercise.restTimer.startedAt, 1000);
+
+  const restored = context.normalizeWorkout({
+    ...workout,
+    exercises: [{ ...exercise, restTimer: { setId: "set-1", startedAt: 1000 } }],
+  });
+  assert.equal(restored.exercises[0].restTimer.startedAt, 1000);
+  assert.equal(context.normalizeWorkout({
+    ...workout,
+    exercises: [{ ...exercise, restTimer: { setId: "set-1", startedAt: "1000" } }],
+  }).exercises[0].restTimer, null);
+
+  assert.equal(context.completeExerciseRestTimer(workout, exercise, lastSet, 10000), true);
+  assert.equal(exercise.restTimer, null);
+});
+
+test("rest timers are omitted when a target has no usable rest duration", () => {
+  const exercise = { id: "bench", sets: [] };
+  const workout = { title: "Upper", week: 1, exercises: [exercise] };
+  const context = loadFunctions({
+    WORKOUT_TARGETS: { targets: { "1:upper:1": { rest: "unknown" } } },
+  }, ["findExerciseTarget", "getRestThresholdMs"]);
+  assert.equal(context.getRestThresholdMs(workout, exercise), null);
+  context.WORKOUT_TARGETS.targets["1:upper:1"].rest = "3-5 min";
+  assert.equal(context.getRestThresholdMs(workout, exercise), 180000);
+  context.WORKOUT_TARGETS.targets["1:upper:1"].rest = "";
+  assert.equal(context.getRestThresholdMs(workout, exercise), null);
+  context.WORKOUT_TARGETS.targets = {};
+  assert.equal(context.getRestThresholdMs(workout, exercise), null);
+});
+
+test("sets without a usable target rest duration do not start rest timers", () => {
+  const exercise = {
+    id: "bench", sets: [
+      { id: "set-1", weight: "80", reps: "8", rpe: "8" },
+      { id: "set-2", weight: "", reps: "", rpe: "" },
+    ],
+  };
+  const workout = { title: "Upper", week: 1, exercises: [exercise] };
+  const context = loadFunctions({
+    WORKOUT_TARGETS: { targets: { "1:upper:1": { rest: "" } } },
+  }, [
+    "getFieldError", "findExerciseTarget", "getRestThresholdMs",
+    "isRestTimerSetComplete", "completeExerciseRestTimer",
+  ]);
+  assert.equal(context.completeExerciseRestTimer(workout, exercise, exercise.sets[0], 1000), false);
+  assert.equal(exercise.restTimer, undefined);
+});
+
+test("rest timer changes from red to green exactly at the target minimum", () => {
+  const classes = new Set();
+  const display = {
+    hidden: true, classList: {
+      add(value) { classes.add(value); },
+      remove(value) { classes.delete(value); },
+      toggle(value, enabled) { enabled ? classes.add(value) : classes.delete(value); },
+    },
+    setAttribute(name, value) { this[name] = value; },
+  };
+  const exercise = {
+    id: "bench", restTimer: { setId: "set-1", startedAt: 1000 }, sets: [],
+  };
+  const workout = {
+    status: "in-progress", title: "Upper", week: 1, exercises: [exercise],
+  };
+  const context = loadFunctions({
+    workout,
+    WORKOUT_TARGETS: { targets: { "1:upper:1": { rest_seconds: "180-300" } } },
+    document: { getElementById: () => display },
+  }, [
+    "formatWorkoutDuration", "findExerciseTarget", "getRestThresholdMs",
+    "getExerciseRestElapsedMs", "updateExerciseRestTimerDisplay",
+  ]);
+  context.updateExerciseRestTimerDisplay(exercise, 180999);
+  assert.equal(display.hidden, false);
+  assert.equal(display.textContent, "02:59");
+  assert.equal(classes.has("is-ready"), false);
+  context.updateExerciseRestTimerDisplay(exercise, 181000);
+  assert.equal(display.textContent, "03:00");
+  assert.equal(classes.has("is-ready"), true);
+  assert.equal(display["aria-label"], "Rest elapsed 03:00; target rest reached");
+});
 
 test("saved shadow links stay invisible until activated in this app session", () => {
   const set = { weight: "80", reps: "8", rpe: "8" };
@@ -529,7 +647,10 @@ test("completed workout durations remain frozen even with a stale running timest
 
 test("finish persists a retry record; reopening merges it without losing other cloud workouts", () => {
   const storage = new Map();
-  const finished = { id: "a", status: "in-progress", timerElapsedMs: 10, timerStartedAt: 100, shadowWorkoutId: "prior" };
+  const finished = {
+    id: "a", status: "in-progress", timerElapsedMs: 10, timerStartedAt: 100,
+    shadowWorkoutId: "prior", exercises: [{ restTimer: { setId: "set-1", startedAt: 100 } }],
+  };
   const context = loadFunctions({
     PROFILE_STORAGE_PREFIX: "profile.",
     selectedProfile: "sean", storageKey: "profile.sean", workouts: [finished],
@@ -554,6 +675,7 @@ test("finish persists a retry record; reopening merges it without losing other c
   assert.equal(finished.shadowWorkoutId, "prior");
   assert.equal(finished.timerStartedAt, null);
   assert.equal(finished.timerElapsedMs, 1010);
+  assert.equal(finished.exercises[0].restTimer, null);
   const cloud = { workouts: [{ id: "a", status: "in-progress" }, { id: "b", title: "Other device" }] };
   const merged = context.mergePendingCompletions("sean", cloud);
   assert.equal(merged.workouts[0].status, "completed");

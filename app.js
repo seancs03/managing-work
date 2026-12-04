@@ -297,12 +297,86 @@ function formatWorkoutDuration(milliseconds) {
 }
 
 function updateWorkoutTimerDisplay() {
+  updateRestTimerDisplays();
   if (!workout || workout.status !== "in-progress") return;
   workoutTimerDisplay.textContent = formatWorkoutDuration(getWorkoutElapsedMs(workout));
   const isRunning = Number.isFinite(workout.timerStartedAt);
   workoutTimerToggle.classList.toggle("is-paused", !isRunning);
   workoutTimerToggle.setAttribute("aria-label", `${isRunning ? "Pause" : "Resume"} workout timer`);
   workoutTimerToggle.title = `${isRunning ? "Pause" : "Resume"} timer`;
+}
+
+function getRestThresholdMs(sourceWorkout, exercise) {
+  if (!sourceWorkout || !exercise) return null;
+  const target = findExerciseTarget(sourceWorkout, exercise);
+  const seconds = String(target?.rest_seconds ?? "").match(/^\s*(\d+(?:\.\d+)?)/);
+  if (seconds && Number(seconds[1]) > 0) return Number(seconds[1]) * 1000;
+
+  const restText = String(target?.rest ?? "");
+  const amount = restText.match(/^\s*(\d+(?:\.\d+)?)/);
+  if (amount && Number(amount[1]) > 0) {
+    const multiplier = /min/i.test(restText) ? 60 : /sec/i.test(restText) ? 1 : 0;
+    if (multiplier) return Number(amount[1]) * multiplier * 1000;
+  }
+  return null;
+}
+
+function isRestTimerSetComplete(set) {
+  return ["weight", "reps", "rpe"].every((field) => {
+    const value = String(set?.[field] ?? "").trim();
+    return value !== "" && value.toLocaleUpperCase() !== "X" && !getFieldError(field, value);
+  });
+}
+
+function completeExerciseRestTimer(sourceWorkout, exercise, set, now = Date.now()) {
+  if (!exercise || exercise.bailed || !isRestTimerSetComplete(set)) return false;
+  const setIndex = exercise.sets.findIndex((item) => item.id === set.id);
+  if (setIndex < 0) return false;
+
+  if (setIndex === exercise.sets.length - 1) {
+    if (!exercise.restTimer) return false;
+    exercise.restTimer = null;
+    return true;
+  }
+  if (!getRestThresholdMs(sourceWorkout, exercise)) return false;
+  if (exercise.restTimer?.setId === set.id) return false;
+
+  exercise.restTimer = { setId: set.id, startedAt: now };
+  return true;
+}
+
+function getExerciseRestElapsedMs(exercise, now = Date.now()) {
+  const startedAt = exercise?.restTimer?.startedAt;
+  return Number.isFinite(startedAt) ? Math.max(0, now - startedAt) : 0;
+}
+
+function updateExerciseRestTimerDisplay(exercise, now = Date.now()) {
+  const display = document.getElementById(`rest-timer-${exercise.id}`);
+  if (!display) return;
+  if (!exercise.restTimer || workout?.status !== "in-progress") {
+    display.hidden = true;
+    display.classList.remove("is-ready");
+    return;
+  }
+
+  const threshold = getRestThresholdMs(workout, exercise);
+  if (!threshold) {
+    display.hidden = true;
+    display.classList.remove("is-ready");
+    return;
+  }
+  const elapsed = getExerciseRestElapsedMs(exercise, now);
+  const ready = elapsed >= threshold;
+  display.hidden = false;
+  display.textContent = formatWorkoutDuration(elapsed);
+  display.classList.toggle("is-ready", ready);
+  display.setAttribute("aria-label", `Rest elapsed ${formatWorkoutDuration(elapsed)}; ${ready ? "target rest reached" : "resting"}`);
+  display.title = ready ? "Target rest reached" : "Resting";
+}
+
+function updateRestTimerDisplays() {
+  if (!workout) return;
+  workout.exercises.forEach((exercise) => updateExerciseRestTimerDisplay(exercise));
 }
 
 function buildWorkoutProofPdf(sourceWorkout) {
@@ -485,6 +559,13 @@ function normalizeWorkout(source) {
           name: typeof exercise.name === "string" ? exercise.name.slice(0, 60) : "Exercise",
           setup: typeof exercise.setup === "string" ? exercise.setup.slice(0, 300) : "",
           bailed: exercise.bailed === true,
+          restTimer: exercise.restTimer && typeof exercise.restTimer.setId === "string"
+            && Number.isFinite(exercise.restTimer.startedAt) && exercise.restTimer.startedAt >= 0
+            ? {
+              setId: exercise.restTimer.setId,
+              startedAt: exercise.restTimer.startedAt,
+            }
+            : null,
           bailSnapshot: Array.isArray(exercise.bailSnapshot)
             ? exercise.bailSnapshot
               .filter((set) => set && typeof set === "object")
@@ -553,6 +634,7 @@ function syncWorkoutPlan(sourceWorkout, allWorkouts, createMissingWeeks = true, 
         planId: exercise.planId,
         name: exercise.name,
         setup: exercise.setup ?? "",
+        restTimer: null,
         sets: exercise.sets.map((set) => ({
           id: makeId(),
           planId: set.planId,
@@ -590,6 +672,7 @@ function syncWorkoutPlan(sourceWorkout, allWorkouts, createMissingWeeks = true, 
         name: planExercise.name,
         setup: planExercise.setup ?? "",
         bailed: existingExercise?.bailed === true,
+        restTimer: existingExercise?.restTimer ?? null,
         bailSnapshot: existingExercise?.bailSnapshot ?? null,
         sets: planExercise.sets.map((planSet, setIndex) => {
           const existingSet = existingSets.find((item) =>
@@ -2139,6 +2222,13 @@ function renderExerciseCard(exercise, index) {
   header.append(titleWrap);
 
   const headerActions = createElement("div", "exercise-header-actions");
+  const restTimer = createElement("span", "rest-timer");
+  restTimer.id = `rest-timer-${exercise.id}`;
+  restTimer.hidden = true;
+  restTimer.setAttribute("role", "timer");
+  restTimer.setAttribute("aria-label", "Rest timer");
+  restTimer.setAttribute("aria-live", "off");
+  headerActions.append(restTimer);
   const targetButton = createElement("button", "target-button");
   targetButton.type = "button";
   targetButton.dataset.action = "target";
@@ -2249,6 +2339,7 @@ function renderExercises() {
   }
   workout.exercises.forEach((exercise, index) => exerciseList.append(renderExerciseCard(exercise, index)));
   updateExerciseProgress();
+  updateRestTimerDisplays();
 }
 
 function updateExerciseProgress() {
@@ -2702,6 +2793,9 @@ sessionNotesSection.addEventListener("input", (event) => {
 function finishWorkout() {
   if (!workout) return;
   finishWorkoutDialog.close();
+  workout.exercises.forEach((exercise) => {
+    exercise.restTimer = null;
+  });
   workout.timerElapsedMs = getWorkoutElapsedMs(workout);
   workout.timerStartedAt = null;
   workout.status = "completed";
@@ -2808,6 +2902,7 @@ confirmStartOverButton.addEventListener("click", () => {
   workout.exercises.forEach((exercise) => {
     exercise.bailed = false;
     exercise.bailSnapshot = null;
+    exercise.restTimer = null;
     exercise.sets.forEach((set) => {
       set.weight = "";
       set.reps = "";
@@ -2972,6 +3067,14 @@ function clearSetTechnique(set, field) {
 exerciseList.addEventListener("change", (event) => {
   const input = event.target.closest("input[data-field]");
   if (!input || getFieldError(input.dataset.field, input.value)) return;
+  if (workout?.status === "in-progress" && ["weight", "reps", "rpe"].includes(input.dataset.field)) {
+    const exercise = workout?.exercises.find((item) => item.id === input.dataset.exerciseId);
+    const set = exercise?.sets.find((item) => item.id === input.dataset.setId);
+    if (exercise && set && completeExerciseRestTimer(workout, exercise, set)) {
+      updateExerciseRestTimerDisplay(exercise);
+      saveWorkout();
+    }
+  }
   if (["llpReps", "myoReps"].includes(input.dataset.field) && input.value.trim() === "") {
     const exercise = workout.exercises.find((item) => item.id === input.dataset.exerciseId);
     const set = exercise?.sets.find((item) => item.id === input.dataset.setId);
@@ -3254,6 +3357,7 @@ confirmBailButton.addEventListener("click", () => {
     myoNotesConfirmed: set.myoNotesConfirmed === true,
   }));
   exercise.bailed = true;
+  exercise.restTimer = null;
   exercise.sets.forEach((set) => {
     set.weight = "X";
     set.reps = "X";
