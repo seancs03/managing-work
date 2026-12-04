@@ -1532,11 +1532,11 @@ h1 {
 }
 
 .rest-timer {
-  width: 58px;
-  min-width: 58px;
+  min-width: 56px;
+  flex: 1 1 76px;
   color: #ef4444;
-  font-size: 0.75rem;
-  font-weight: 700;
+  font-size: 0.875rem;
+  font-weight: 900;
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
