@@ -2242,14 +2242,15 @@ function renderExerciseCard(exercise, index) {
   titleWrap.append(headingWrap);
   header.append(titleWrap);
 
-  const headerActions = createElement("div", "exercise-header-actions");
   const restTimer = createElement("span", "rest-timer");
   restTimer.id = `rest-timer-${exercise.id}`;
   restTimer.hidden = true;
   restTimer.setAttribute("role", "timer");
   restTimer.setAttribute("aria-label", "Rest timer");
   restTimer.setAttribute("aria-live", "off");
-  headerActions.append(restTimer);
+  header.append(restTimer);
+
+  const headerActions = createElement("div", "exercise-header-actions");
   const targetButton = createElement("button", "target-button");
   targetButton.type = "button";
   targetButton.dataset.action = "target";
