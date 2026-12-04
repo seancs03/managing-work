@@ -1291,7 +1291,7 @@ h1 {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
   white-space: nowrap;
@@ -1302,7 +1302,7 @@ h1 {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
 }
@@ -1529,6 +1529,31 @@ h1 {
   flex: 0 0 auto;
   align-items: center;
   gap: 6px;
+}
+
+.rest-timer {
+  min-width: 42px;
+  color: #ef4444;
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.rest-timer.is-ready {
+  color: #22c55e;
+}
+
+.rest-timer[hidden] {
+  display: none;
+}
+
+body[data-display-mode="light"] .rest-timer {
+  color: #b91c1c;
+}
+
+body[data-display-mode="light"] .rest-timer.is-ready {
+  color: #15803d;
 }
 
 .target-button {
@@ -2847,12 +2872,45 @@ body.intensity-theme .myo-notes-button:focus-visible {
 
   .session-controls {
     width: 100%;
+    padding-right: 0;
     justify-content: space-between;
   }
 
   .workout-start-controls {
-    flex-wrap: wrap;
+    width: 100%;
+    max-width: 100%;
+    flex: 0 0 100%;
+    flex-wrap: nowrap;
     justify-content: flex-end;
+    gap: 4px;
+  }
+
+  .workout-start-controls > .start-over-button,
+  .workout-action-timer > .workout-action-button {
+    min-height: 34px;
+    padding: 0 5px;
+    font-size: 9px;
+  }
+
+  .workout-action-timer {
+    flex-wrap: nowrap;
+    gap: 3px;
+  }
+
+  .workout-timer-controls {
+    gap: 2px;
+    padding-left: 0;
+  }
+
+  .workout-timer-display {
+    min-width: 42px;
+    font-size: 12px;
+  }
+
+  .workout-timer-toggle {
+    flex-basis: 24px;
+    width: 24px;
+    height: 28px;
   }
 
   .session-heading {
