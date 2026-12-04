@@ -317,7 +317,8 @@ test("rest timers use target lower bounds, require a valid committed set and per
     id: "bench", name: "Bench", sets: [firstSet, lastSet],
   };
   const workout = {
-    id: "upper-1", title: "Upper day", week: 1, exercises: [exercise],
+    id: "upper-1", title: "Upper day", week: 1, status: "in-progress",
+    exercises: [exercise],
   };
   const context = loadFunctions({
     WORKOUT_TARGETS: {
@@ -352,6 +353,15 @@ test("rest timers use target lower bounds, require a valid committed set and per
     ...workout,
     exercises: [{ ...exercise, restTimer: { setId: "set-1", startedAt: "1000" } }],
   }).exercises[0].restTimer, null);
+  const migratedMultipleTimers = context.normalizeWorkout({
+    ...workout,
+    exercises: [
+      { ...exercise, id: "older", restTimer: { setId: "set-1", startedAt: 1000 } },
+      { ...exercise, id: "newer", restTimer: { setId: "set-1", startedAt: 2000 } },
+    ],
+  });
+  assert.equal(migratedMultipleTimers.exercises[0].restTimer, null);
+  assert.equal(migratedMultipleTimers.exercises[1].restTimer.startedAt, 2000);
 
   assert.equal(context.completeExerciseRestTimer(workout, exercise, lastSet, 10000), true);
   assert.equal(exercise.restTimer, null);
@@ -388,6 +398,48 @@ test("sets without a usable target rest duration do not start rest timers", () =
   ]);
   assert.equal(context.completeExerciseRestTimer(workout, exercise, exercise.sets[0], 1000), false);
   assert.equal(exercise.restTimer, undefined);
+});
+
+test("only one exercise rest timer is active, and completing a final set clears it", () => {
+  const first = {
+    id: "first", sets: [
+      { id: "first-set", weight: "80", reps: "8", rpe: "8" },
+      { id: "first-next", weight: "", reps: "", rpe: "" },
+    ],
+  };
+  const second = {
+    id: "second", sets: [
+      { id: "second-set", weight: "40", reps: "10", rpe: "7" },
+      { id: "second-next", weight: "", reps: "", rpe: "" },
+    ],
+  };
+  const last = {
+    id: "last", sets: [
+      { id: "last-set", weight: "20", reps: "12", rpe: "8" },
+    ],
+  };
+  const workout = {
+    title: "Upper", week: 1, exercises: [first, second, last],
+  };
+  const context = loadFunctions({
+    WORKOUT_TARGETS: {
+      targets: {
+        "1:upper:1": { rest_seconds: "180-300" },
+        "1:upper:2": { rest_seconds: "60-120" },
+        "1:upper:3": { rest_seconds: "120-180" },
+      },
+    },
+  }, [
+    "getFieldError", "findExerciseTarget", "getRestThresholdMs",
+    "isRestTimerSetComplete", "completeExerciseRestTimer",
+  ]);
+  assert.equal(context.completeExerciseRestTimer(workout, first, first.sets[0], 1000), true);
+  assert.equal(context.completeExerciseRestTimer(workout, second, second.sets[0], 5000), true);
+  assert.equal(first.restTimer, null);
+  assert.equal(second.restTimer.startedAt, 5000);
+  assert.equal(context.completeExerciseRestTimer(workout, last, last.sets[0], 9000), true);
+  assert.equal(second.restTimer, null);
+  assert.equal(last.restTimer, null);
 });
 
 test("rest timer changes from red to green exactly at the target minimum", () => {

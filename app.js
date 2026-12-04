@@ -333,14 +333,23 @@ function completeExerciseRestTimer(sourceWorkout, exercise, set, now = Date.now(
   const setIndex = exercise.sets.findIndex((item) => item.id === set.id);
   if (setIndex < 0) return false;
 
-  if (setIndex === exercise.sets.length - 1) {
-    if (!exercise.restTimer) return false;
-    exercise.restTimer = null;
-    return true;
-  }
   if (!getRestThresholdMs(sourceWorkout, exercise)) return false;
-  if (exercise.restTimer?.setId === set.id) return false;
 
+  let changed = false;
+  sourceWorkout.exercises.forEach((item) => {
+    if (item !== exercise && item.restTimer) {
+      item.restTimer = null;
+      changed = true;
+    }
+  });
+  if (setIndex === exercise.sets.length - 1) {
+    if (exercise.restTimer) {
+      changed = true;
+    }
+    exercise.restTimer = null;
+    return changed;
+  }
+  if (exercise.restTimer?.setId === set.id) return changed;
   exercise.restTimer = { setId: set.id, startedAt: now };
   return true;
 }
@@ -517,7 +526,7 @@ function downloadWorkoutProof(sourceWorkout) {
 }
 
 function normalizeWorkout(source) {
-  return {
+  const normalizedWorkout = {
     id: typeof source.id === "string" ? source.id : makeId(),
     templateId: typeof source.templateId === "string" ? source.templateId : null,
     templateStartWeek: Number.isInteger(source.templateStartWeek)
@@ -606,6 +615,18 @@ function normalizeWorkout(source) {
         }))
       : [],
   };
+  const activeRestTimer = source.status === "in-progress"
+    ? normalizedWorkout.exercises.reduce((latest, exercise) => (
+      Number.isFinite(exercise.restTimer?.startedAt)
+        && (!latest || exercise.restTimer.startedAt > latest.restTimer.startedAt)
+        ? exercise
+        : latest
+    ), null)
+    : null;
+  normalizedWorkout.exercises.forEach((exercise) => {
+    if (exercise !== activeRestTimer) exercise.restTimer = null;
+  });
+  return normalizedWorkout;
 }
 
 function syncWorkoutPlan(sourceWorkout, allWorkouts, createMissingWeeks = true, isPlanEdit = false) {
