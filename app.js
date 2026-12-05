@@ -419,6 +419,12 @@ function clearExerciseRestTimerForDeletedSet(exercise, setId) {
   return true;
 }
 
+function clearExerciseRestTimerForIncompleteSet(exercise, set) {
+  if (exercise?.restTimer?.setId !== set?.id || isRestTimerSetComplete(set)) return false;
+  exercise.restTimer = null;
+  return true;
+}
+
 function buildWorkoutProofPdf(sourceWorkout) {
   const pageWidth = 612;
   const pageHeight = 792;
@@ -3145,6 +3151,10 @@ exerciseList.addEventListener("input", (event) => {
       set.myoNotesConfirmed = false;
     }
     set[input.dataset.field] = input.value;
+    if (["weight", "reps", "rpe"].includes(input.dataset.field)
+      && clearExerciseRestTimerForIncompleteSet(exercise, set)) {
+      updateExerciseRestTimerDisplay(exercise);
+    }
     if (input.dataset.field === "llpReps" && input.value.trim() !== "") {
       set.llp = true;
       input.closest(".llp-cell").querySelector("[data-llp]").checked = true;
