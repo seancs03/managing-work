@@ -381,6 +381,9 @@ function getExerciseRestElapsedMs(exercise, now = Date.now()) {
 }
 
 function updateExerciseRestTimerDisplay(exercise, now = Date.now()) {
+  if (exercise.restTimer && !exercise.sets.some((set) => set.id === exercise.restTimer.setId)) {
+    exercise.restTimer = null;
+  }
   const display = document.getElementById(`rest-timer-${exercise.id}`);
   if (!display) return;
   if (!exercise.restTimer || workout?.status !== "in-progress") {
@@ -647,7 +650,8 @@ function normalizeWorkout(source) {
   };
   const activeRestTimer = source.status === "in-progress"
     ? normalizedWorkout.exercises.reduce((latest, exercise) => (
-      Number.isFinite(exercise.restTimer?.startedAt)
+      exercise.sets.some((set) => set.id === exercise.restTimer?.setId)
+        && Number.isFinite(exercise.restTimer?.startedAt)
         && (!latest || exercise.restTimer.startedAt > latest.restTimer.startedAt)
         ? exercise
         : latest

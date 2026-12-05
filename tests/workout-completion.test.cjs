@@ -424,6 +424,11 @@ test("rest timers use target lower bounds, require a valid committed set and per
     exercises: [{ ...exercise, restTimer: { setId: "set-1", startedAt: 1000 } }],
   });
   assert.equal(restored.exercises[0].restTimer.startedAt, 1000);
+  const restoredAfterSetDeletion = context.normalizeWorkout({
+    ...workout,
+    exercises: [{ ...exercise, sets: [lastSet], restTimer: { setId: "set-1", startedAt: 1000 } }],
+  });
+  assert.equal(restoredAfterSetDeletion.exercises[0].restTimer, null);
   assert.equal(context.normalizeWorkout({ ...workout, timerStartedAt: null }).timerStartedAt, null);
   assert.equal(context.normalizeWorkout({
     ...workout,
@@ -529,7 +534,7 @@ test("rest timer is green within the target range and turns red after its maximu
     setAttribute(name, value) { this[name] = value; },
   };
   const exercise = {
-    id: "bench", restTimer: { setId: "set-1", startedAt: 1000 }, sets: [],
+    id: "bench", restTimer: { setId: "set-1", startedAt: 1000 }, sets: [{ id: "set-1" }],
   };
   const workout = {
     status: "in-progress", title: "Upper", week: 1, exercises: [exercise],
@@ -558,6 +563,11 @@ test("rest timer is green within the target range and turns red after its maximu
   assert.equal(display.textContent, "05:01");
   assert.equal(classes.has("is-ready"), false);
   assert.equal(display["aria-label"], "Rest elapsed 05:01; target rest exceeded");
+  exercise.sets = [];
+  context.updateExerciseRestTimerDisplay(exercise, 303000);
+  assert.equal(exercise.restTimer, null);
+  assert.equal(display.hidden, true);
+  assert.equal(classes.has("is-ready"), false);
 });
 
 test("deleting the set that started a rest timer clears that timer only", () => {
