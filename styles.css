@@ -2707,6 +2707,14 @@ body.intensity-theme .myo-notes-button:focus-visible {
       --line: #777777;
     }
 
+    body.intensity-theme[data-display-mode="light"][data-color-scheme="monochrome"] .add-exercise-form {
+      border-color: #555555;
+    }
+
+    body.intensity-theme[data-display-mode="light"][data-color-scheme="monochrome"] .sets-table td {
+      border-color: #888888;
+    }
+
     body.intensity-theme[data-display-mode="light"]:has(.welcome-screen:not([hidden])),
     body[data-display-mode="light"] .welcome-screen {
       background: #ffffff;
