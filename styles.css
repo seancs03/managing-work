@@ -660,30 +660,6 @@ button {
   display: block;
 }
 
-.brand-stone {
-  fill: var(--theme-logo);
-}
-
-.brand-carving {
-  fill: var(--accent);
-}
-
-.brand-highlight {
-  fill: var(--theme-bright);
-}
-
-body[data-display-mode="dark"] .brand-stone {
-  fill: #b7b7b7;
-}
-
-body[data-display-mode="dark"] .brand-carving {
-  fill: #414141;
-}
-
-body[data-display-mode="dark"] .brand-highlight {
-  fill: #d5d5d5;
-}
-
 .bail-meter {
   flex: 0 0 auto;
   margin-inline: auto;
