@@ -1567,12 +1567,12 @@ body[data-display-mode="light"] .rest-timer.is-ready {
 }
 
 .target-detail-row dt {
-  color: #dddddd;
+  color: var(--muted);
 }
 
 .target-detail-row dd {
   margin: 0;
-  color: #ffffff;
+  color: var(--ink);
   text-align: right;
   overflow-wrap: anywhere;
 }
