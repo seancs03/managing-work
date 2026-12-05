@@ -266,17 +266,19 @@ test("display mode switches icons and accessibility state without changing the a
   assert.throws(() => context.applyDisplayMode("invalid"), /Unknown display mode/);
   assert.equal(timerRefreshes, 2);
 });
-test("RPE uses a decimal text keypad and keyboard Next advances without a blur-driven refocus", () => {
+test("RPE uses a decimal text keypad and valid edits advance focus after keyboard blur", () => {
   const classes = new Set();
+  const body = {};
+  const document = { body, activeElement: body, createElement: () => input, getElementById: () => ({}) };
   const input = {
     classList: { add: (value) => classes.add(value) },
     dataset: {},
     setAttribute(name, value) { this[name] = value; },
   };
   const context = loadFunctions({
-    document: { createElement: () => input, getElementById: () => ({}) },
+    document,
     findShadowSet: () => null,
-  }, ["makeInput", "getFieldError", "findNextWorkoutInput", "focusNextWorkoutInput", "advanceWorkoutInputOnKeyboardNext"]);
+  }, ["makeInput", "getFieldError", "findNextWorkoutInput", "focusNextWorkoutInput", "advanceWorkoutInputOnChange", "advanceWorkoutInputOnKeyboardNext"]);
   const rpeInput = context.makeInput(
     { id: "squat", name: "Squat", bailed: false },
     { id: "set-1", rpe: "8.5" },
@@ -289,7 +291,11 @@ test("RPE uses a decimal text keypad and keyboard Next advances without a blur-d
   assert.equal(context.getFieldError("rpe", "8.5"), "");
   assert.match(context.getFieldError("rpe", "8.3"), /0.5 steps/);
 
-  const next = { value: "", dataset: { field: "rpe" }, focus(options) { this.focusOptions = options; } };
+  let focusCalls = 0;
+  const next = {
+    value: "", dataset: { field: "rpe" },
+    focus(options) { focusCalls += 1; this.focusOptions = options; document.activeElement = this; },
+  };
   const current = {
     value: "8", dataset: { field: "reps" },
     closest: () => current,
@@ -303,6 +309,17 @@ test("RPE uses a decimal text keypad and keyboard Next advances without a blur-d
   context.advanceWorkoutInputOnKeyboardNext(event);
   assert.equal(event.prevented, true);
   assert.deepEqual(JSON.parse(JSON.stringify(next.focusOptions)), { preventScroll: true });
+  context.advanceWorkoutInputOnChange(current);
+  assert.equal(focusCalls, 1, "the blur fallback does not refocus after keyboard-driven progression");
+
+  document.activeElement = { focus() {} };
+  context.advanceWorkoutInputOnChange(current);
+  assert.equal(focusCalls, 1, "the blur fallback does not steal focus from another control");
+
+  document.activeElement = body;
+  context.advanceWorkoutInputOnChange(current);
+  assert.equal(focusCalls, 2, "the blur fallback advances when the keyboard action leaves focus on the body");
+  assert.equal(document.activeElement, next);
 
   const invalidInput = { value: "1.5", dataset: { field: "reps" } };
   invalidInput.closest = () => invalidInput;
@@ -312,6 +329,9 @@ test("RPE uses a decimal text keypad and keyboard Next advances without a blur-d
   };
   context.advanceWorkoutInputOnKeyboardNext(invalidEvent);
   assert.equal(invalidEvent.prevented, undefined);
+  document.activeElement = next;
+  context.advanceWorkoutInputOnChange(invalidInput);
+  assert.equal(focusCalls, 2, "invalid values do not advance focus");
 });
 test("clearing technique counts disables them and clears MYO notes without affecting other values", () => {
   const context = loadFunctions({}, ["clearSetTechnique"]);
