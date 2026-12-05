@@ -1908,12 +1908,9 @@ function makeInput(exercise, set, field, setNumber) {
   const isPartialReps = field === "llpReps" || field === "myoReps";
   const input = document.createElement("input");
   input.className = "set-input";
-  input.type = isRpe && !exercise.bailed ? "number" : "text";
+  input.type = "text";
   input.inputMode = isRpe ? "decimal" : isPartialReps || field === "reps" ? "numeric" : "text";
   input.enterKeyHint = "next";
-  if (!isWeight && field !== "reps") input.min = "1";
-  if (isRpe) input.max = "10";
-  if (!isWeight && field !== "reps") input.step = isRpe ? "0.5" : "1";
   if (isWeight) input.maxLength = 24;
   if (field === "llpReps") input.classList.add("llp-reps-input");
   if (field === "myoReps") input.classList.add("myo-reps-input");
@@ -2583,10 +2580,27 @@ function focusNextWorkoutInput(currentInput) {
   if (!workout || workout.status !== "in-progress") return;
   const nextInput = findNextWorkoutInput(currentInput);
   if (nextInput) {
-    nextInput.focus();
+    nextInput.focus({ preventScroll: true });
     return;
   }
   document.getElementById("announcements").textContent = "All planned sets are logged.";
+}
+
+function advanceWorkoutInputOnKeyboardNext(event) {
+  const input = event.target.closest("input[data-field]");
+  if (!input || !["Enter", "Next"].includes(event.key) || getFieldError(input.dataset.field, input.value)) return;
+  if (!["weight", "reps", "rpe", "llpReps", "myoReps"].includes(input.dataset.field)) return;
+  event.preventDefault();
+  if (input.dataset.field === "myoReps") {
+    const count = Number(input.value);
+    const exercise = workout.exercises.find((item) => item.id === input.dataset.exerciseId);
+    const set = exercise?.sets.find((item) => item.id === input.dataset.setId);
+    if (Number.isInteger(count) && count > 0 && exercise && set) {
+      openMyoNotesDialog(exercise, set, input);
+      return;
+    }
+  }
+  focusNextWorkoutInput(input);
 }
 
 addWorkoutForm.addEventListener("submit", (event) => {
@@ -3249,28 +3263,9 @@ exerciseList.addEventListener("change", (event) => {
       }
     }
   }
-  if (["weight", "reps", "rpe", "llpReps", "myoReps"].includes(input.dataset.field)) {
-    focusNextWorkoutInput(input);
-  }
 });
 
-exerciseList.addEventListener("keydown", (event) => {
-  const input = event.target.closest("input[data-field]");
-  if (!input || !["Enter", "Next"].includes(event.key) || getFieldError(input.dataset.field, input.value)) return;
-  if (["weight", "reps", "rpe", "llpReps", "myoReps"].includes(input.dataset.field)) {
-    event.preventDefault();
-    if (input.dataset.field === "myoReps") {
-      const count = Number(input.value);
-      const exercise = workout.exercises.find((item) => item.id === input.dataset.exerciseId);
-      const set = exercise?.sets.find((item) => item.id === input.dataset.setId);
-      if (Number.isInteger(count) && count > 0 && exercise && set) {
-        openMyoNotesDialog(exercise, set, input);
-        return;
-      }
-    }
-    focusNextWorkoutInput(input);
-  }
-});
+exerciseList.addEventListener("keydown", advanceWorkoutInputOnKeyboardNext);
 
 exerciseList.addEventListener("change", (event) => {
   const checkbox = event.target.closest("input[data-llp], input[data-myo]");
