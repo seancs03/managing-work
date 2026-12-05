@@ -579,6 +579,24 @@ test("deleting the set that started a rest timer clears that timer only", () => 
   assert.equal(exercise.restTimer, null);
 });
 
+test("clearing a required value from the set that started a rest timer stops that timer", () => {
+  const context = loadFunctions({}, ["getFieldError", "isRestTimerSetComplete", "clearExerciseRestTimerForIncompleteSet"]);
+  const set = { id: "set-1", weight: "80", reps: "8", rpe: "8" };
+  const exercise = { restTimer: { setId: "set-1", startedAt: 1000 } };
+  assert.equal(context.clearExerciseRestTimerForIncompleteSet(exercise, set), false);
+  assert.deepEqual(exercise.restTimer, { setId: "set-1", startedAt: 1000 });
+
+  set.reps = "";
+  assert.equal(context.clearExerciseRestTimerForIncompleteSet(exercise, set), true);
+  assert.equal(exercise.restTimer, null);
+
+  exercise.restTimer = { setId: "other-set", startedAt: 2000 };
+  set.reps = "8";
+  set.rpe = "";
+  assert.equal(context.clearExerciseRestTimerForIncompleteSet(exercise, set), false);
+  assert.deepEqual(exercise.restTimer, { setId: "other-set", startedAt: 2000 });
+});
+
 test("saved shadow links stay invisible until activated in this app session", () => {
   const set = { weight: "80", reps: "8", rpe: "8" };
   const exercise = { planId: "bench", name: "Bench", sets: [set] };
