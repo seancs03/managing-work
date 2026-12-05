@@ -95,6 +95,10 @@ let bailMeterSubscriptions = [];
 const bailMeterValues = { sean: 0, kick: 0 };
 const bailMeterAvailable = { sean: false, kick: false };
 let pendingCloudState = null;
+let pendingCloudBaseState = null;
+let cloudBaseProfile = null;
+let cloudBaseState = null;
+let cloudSaveSnapshot = null;
 let cloudSaveTimer = null;
 let cloudSaveInFlight = false;
 let cloudSaveQueued = false;
@@ -193,6 +197,8 @@ function showNotice(message) {
   storageNotice.hidden = false;
 }
 
+let workout = null;
+
 function applyColorScheme(scheme) {
   if (!COLOR_SCHEMES.includes(scheme)) throw new Error("Unknown color scheme.");
   document.body.dataset.colorScheme = scheme;
@@ -216,6 +222,7 @@ function applyDisplayMode(mode) {
   button.setAttribute("aria-pressed", String(light));
   button.setAttribute("aria-label", `${light ? "Light" : "Dark"} mode. Switch to ${light ? "dark" : "light"} mode`);
   button.title = `Switch to ${light ? "dark" : "light"} mode`;
+  updateRestTimerDisplays();
 }
 
 try {
@@ -403,6 +410,12 @@ function updateRestTimerDisplays() {
   workout.exercises.forEach((exercise) => updateExerciseRestTimerDisplay(exercise));
 }
 
+function clearExerciseRestTimerForDeletedSet(exercise, setId) {
+  if (exercise?.restTimer?.setId !== setId) return false;
+  exercise.restTimer = null;
+  return true;
+}
+
 function buildWorkoutProofPdf(sourceWorkout) {
   const pageWidth = 612;
   const pageHeight = 792;
@@ -558,9 +571,11 @@ function normalizeWorkout(source) {
     timerElapsedMs: Number.isFinite(source.timerElapsedMs) && source.timerElapsedMs >= 0
       ? source.timerElapsedMs
       : source.status === "in-progress" ? 0 : null,
-    timerStartedAt: source.status !== "in-progress" ? null : Number.isFinite(source.timerStartedAt) && source.timerStartedAt >= 0
-      ? source.timerStartedAt
-      : source.status === "in-progress" ? Date.now() : null,
+    timerStartedAt: source.status !== "in-progress" ? null
+      : source.timerStartedAt === null ? null
+        : Number.isFinite(source.timerStartedAt) && source.timerStartedAt >= 0
+          ? source.timerStartedAt
+          : Date.now(),
     week: Number.isInteger(source.week) && source.week >= 1 && source.week <= 12 ? source.week : 1,
     createdAt: typeof source.createdAt === "string" && !Number.isNaN(Date.parse(source.createdAt))
       ? source.createdAt
@@ -877,7 +892,6 @@ let selectedProfile = null;
 let workouts = [];
 let selectedWorkoutId = null;
 let selectedWeek = 1;
-let workout = null;
 let contextWorkoutId = null;
 
 function readPendingCompletions(profile) {
@@ -897,7 +911,6 @@ function mergePendingCompletions(profile, state) {
 
 function saveWorkout(completing = false) {
   if (!storageKey || !selectedProfile) return;
-  pendingCloudState = null;
   try {
     const pending = readPendingCompletions(selectedProfile);
     if (completing && workout) pending[workout.id] = workout;
@@ -1304,6 +1317,7 @@ function restoreProfileState(state) {
   selectedWeek = state.selectedWeek;
   workout = workouts.find((item) => item.id === selectedWorkoutId) ?? null;
   pendingCloudState = null;
+  pendingCloudBaseState = null;
   if (cloudSaveTimer) window.clearTimeout(cloudSaveTimer);
   cloudSaveTimer = null;
   if (cloudEnabled) saveCloudState();
@@ -1336,6 +1350,65 @@ function stableSerialize(value) {
   return JSON.stringify(value);
 }
 
+function rememberCloudBase(profile, state) {
+  if (selectedProfile !== profile) return;
+  cloudBaseProfile = profile;
+  cloudBaseState = JSON.parse(JSON.stringify(state));
+}
+
+function mergeConcurrentCloudState(baseState, localState, remoteState) {
+  if (!baseState) return remoteState;
+  // Merge nonconflicting edits by field; when both devices changed one value, keep this device's value.
+  return mergeCloudValue(baseState, localState, remoteState);
+}
+
+function mergeCloudValue(base, local, remote) {
+  const same = (left, right) => stableSerialize(left) === stableSerialize(right);
+  if (same(local, base)) return remote;
+  if (same(remote, base) || same(local, remote)) return local;
+
+  if (Array.isArray(base) && Array.isArray(local) && Array.isArray(remote)) {
+    const hasIds = (items) => items.every((item) => item && typeof item.id === "string");
+    if (hasIds(base) && hasIds(local) && hasIds(remote)) {
+      const byId = (items) => new Map(items.map((item) => [item.id, item]));
+      const baseById = byId(base);
+      const localById = byId(local);
+      const remoteById = byId(remote);
+      const mergedById = new Map();
+      new Set([...baseById.keys(), ...localById.keys(), ...remoteById.keys()]).forEach((id) => {
+        const merged = mergeCloudValue(baseById.get(id), localById.get(id), remoteById.get(id));
+        if (merged !== undefined) mergedById.set(id, merged);
+      });
+      const localOrderChanged = base.filter((item) => localById.has(item.id)).map((item) => item.id).join("\0")
+        !== local.filter((item) => baseById.has(item.id)).map((item) => item.id).join("\0");
+      const primary = localOrderChanged ? local : remote;
+      const secondary = localOrderChanged ? remote : local;
+      const ids = [...new Set([
+        ...primary.map((item) => item.id),
+        ...secondary.map((item) => item.id),
+        ...base.map((item) => item.id),
+      ])].filter((id) => mergedById.has(id));
+      return ids.map((id) => mergedById.get(id));
+    }
+    if (base.length === local.length && base.length === remote.length) {
+      return base.map((value, index) => mergeCloudValue(value, local[index], remote[index]));
+    }
+    return local;
+  }
+
+  const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  if (isRecord(base) && isRecord(local) && isRecord(remote)) {
+    const merged = {};
+    new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(remote)]).forEach((key) => {
+      const value = mergeCloudValue(base[key], local[key], remote[key]);
+      if (value !== undefined) merged[key] = value;
+    });
+    return merged;
+  }
+
+  return local;
+}
+
 async function writeCloudState(profile, state) {
   const { error } = await supabaseClient
     .from("workout_profiles")
@@ -1357,13 +1430,17 @@ async function saveCloudState() {
     return;
   }
   if (!cloudEnabled || !supabaseClient || !selectedProfile) return;
+  if (pendingCloudState) applyPendingCloudState(false);
   cloudSaveInFlight = true;
   const profile = selectedProfile;
   const state = JSON.parse(JSON.stringify(serializeWorkoutState()));
   const snapshot = stableSerialize(state);
+  cloudSaveSnapshot = snapshot;
   storageModeLabel.textContent = "Syncing…";
+  let saved = false;
   try {
     await writeCloudState(profile, state);
+    saved = true;
     const pending = readPendingCompletions(profile);
     Object.keys(pending).forEach((id) => {
       const saved = state.workouts.find((item) => item.id === id) ?? null;
@@ -1380,6 +1457,9 @@ async function saveCloudState() {
     console.error("Cloud workout save failed:", error);
   } finally {
     cloudSaveInFlight = false;
+    cloudSaveSnapshot = null;
+    if (saved) rememberCloudBase(profile, state);
+    if (pendingCloudState) applyPendingCloudState(true);
     if (cloudSaveQueued) {
       cloudSaveQueued = false;
       if (selectedProfile && (selectedProfile !== profile || stableSerialize(serializeWorkoutState()) !== snapshot)) {
@@ -1478,6 +1558,7 @@ async function refreshWorkoutData() {
       return;
     }
     pendingCloudState = null;
+    pendingCloudBaseState = null;
     const scrollX = window.scrollX;
     const scrollY = window.scrollY;
     const applied = applyCloudState({
@@ -1486,6 +1567,7 @@ async function refreshWorkoutData() {
       selectedWorkoutId: state.workouts.some((item) => item.id === currentWorkoutId)
         ? currentWorkoutId : state.selectedWorkoutId,
     });
+    if (applied && cloudEnabled) rememberCloudBase(profile, state);
     window.scrollTo(scrollX, scrollY);
     showRefreshFeedback(applied ? "Refreshed" : "Refresh failed", applied ? 750 : 3000);
     if (applied) document.getElementById("announcements").textContent = "Saved workout data refreshed.";
@@ -1503,9 +1585,23 @@ async function refreshWorkoutData() {
 refreshWorkoutButton.addEventListener("click", refreshWorkoutData);
 
 function queueIncomingCloudState(state) {
-  if (stableSerialize(serializeWorkoutState()) === stableSerialize(state)) return;
-  if (cloudSaveTimer || cloudSaveInFlight) return;
+  if (cloudSaveSnapshot && stableSerialize(state) === cloudSaveSnapshot) {
+    rememberCloudBase(selectedProfile, state);
+    return;
+  }
+  if (stableSerialize(serializeWorkoutState()) === stableSerialize(state)) {
+    rememberCloudBase(selectedProfile, state);
+    return;
+  }
+  if (cloudSaveTimer || cloudSaveInFlight) {
+    if (!pendingCloudState) {
+      pendingCloudBaseState = cloudBaseProfile === selectedProfile ? cloudBaseState : null;
+    }
+    pendingCloudState = state;
+    return;
+  }
   pendingCloudState = state;
+  pendingCloudBaseState = cloudBaseProfile === selectedProfile ? cloudBaseState : null;
   const focusedElement = document.activeElement;
   if (!(focusedElement instanceof HTMLInputElement || focusedElement instanceof HTMLTextAreaElement || focusedElement instanceof HTMLSelectElement)) {
     applyPendingCloudState();
@@ -1514,15 +1610,21 @@ function queueIncomingCloudState(state) {
   }
 }
 
-function applyPendingCloudState() {
+function applyPendingCloudState(persist = true) {
   if (!pendingCloudState) return;
   const focusedElement = document.activeElement;
   if (focusedElement instanceof HTMLInputElement || focusedElement instanceof HTMLTextAreaElement || focusedElement instanceof HTMLSelectElement) return;
-  const nextState = pendingCloudState;
-  pendingCloudState = null;
   if (cloudSaveTimer || cloudSaveInFlight || myoNotesDialog.open) return;
-  if (stableSerialize(serializeWorkoutState()) === stableSerialize(nextState)) return;
-  applyCloudState(nextState);
+  const nextState = pendingCloudState;
+  const baseState = pendingCloudBaseState
+    ?? (cloudBaseProfile === selectedProfile ? cloudBaseState : null);
+  const localState = serializeWorkoutState();
+  const mergedState = mergeConcurrentCloudState(baseState, localState, nextState);
+  if (stableSerialize(localState) !== stableSerialize(mergedState) && !applyCloudState(mergedState)) return;
+  pendingCloudState = null;
+  pendingCloudBaseState = null;
+  rememberCloudBase(selectedProfile, nextState);
+  if (persist && stableSerialize(mergedState) !== stableSerialize(nextState)) scheduleCloudSave();
 }
 
 function subscribeToCloudProfile(profile) {
@@ -1537,6 +1639,7 @@ function subscribeToCloudProfile(profile) {
       table: "workout_profiles",
       filter: `profile_id=eq.${profile}`,
     }, (payload) => {
+      if (selectedProfile !== profile) return;
       if (payload.new?.state) {
         updateBailMeterFromCloud(profile, payload.new.state);
         queueIncomingCloudState(payload.new.state);
@@ -1699,12 +1802,17 @@ async function activateProfile(profile) {
       };
       const hasLocalData = profileState.workouts.length > 0;
       if (cloudProfile?.state) {
+        rememberCloudBase(profile, cloudProfile.state);
         localStorage.setItem(storageKey, JSON.stringify(mergePendingCompletions(profile, cloudProfile.state)));
         profileState = loadWorkouts();
         if (Object.keys(readPendingCompletions(profile)).length) profileState.needsSave = true;
       } else {
+        rememberCloudBase(profile, localState);
         updateBailMeterFromCloud(profile, localState);
-        if (hasLocalData) await writeCloudState(profile, localState);
+        if (hasLocalData) {
+          await writeCloudState(profile, localState);
+          rememberCloudBase(profile, localState);
+        }
       }
     } catch (error) {
       selectedProfile = null;
@@ -1760,6 +1868,9 @@ function returnToProfilePicker() {
   bailMeterSubscriptions = [];
   setCloudConnectionIndicator(false);
   pendingCloudState = null;
+  pendingCloudBaseState = null;
+  cloudBaseProfile = null;
+  cloudBaseState = null;
   workoutContextMenu.hidden = true;
   contextWorkoutId = null;
   selectedProfile = null;
@@ -3333,6 +3444,7 @@ document.getElementById("confirm-delete-set").addEventListener("click", () => {
   const exercise = workout.exercises.find((item) => item.id === pendingDeleteSet.exerciseId);
   if (!exercise?.sets.some((item) => item.id === pendingDeleteSet.setId)) return;
   beginStructuralUndo(`Delete set from ${exercise.name}`);
+  clearExerciseRestTimerForDeletedSet(exercise, pendingDeleteSet.setId);
   exercise.sets = exercise.sets.filter((item) => item.id !== pendingDeleteSet.setId);
   applyWorkoutPlanEdit(workout, workouts);
   pendingDeleteSet = null;
