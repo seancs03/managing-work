@@ -44,7 +44,10 @@
     <div id="app-shell" hidden>
       <header class="topbar">
         <button id="color-scheme-button" class="brand" type="button" aria-label="Choose color scheme" aria-haspopup="dialog">
-          <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+            <path fill="var(--theme-logo)" d="M10 3h12l3 4 1 9 3 2v4l-3 2-1 7H7l-1-7-3-2v-4l3-2 1-9 3-4Z"/>
+            <path fill="var(--accent)" d="M9 12h4v2H9zm10 0h4v2h-4zm-4-1h2l1 8-2 2-2-2 1-8Zm-2 12h6v2h-6z"/>
+          </svg>
           <span>SPIJKER TRACK<span class="brand-period">.</span></span>
         </button>
           <button id="display-mode-button" class="display-mode-button" type="button" aria-label="Dark mode. Switch to light mode" aria-pressed="false" title="Switch to light mode">
