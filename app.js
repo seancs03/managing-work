@@ -2586,6 +2586,14 @@ function focusNextWorkoutInput(currentInput) {
   document.getElementById("announcements").textContent = "All planned sets are logged.";
 }
 
+function advanceWorkoutInputOnChange(input) {
+  if (!input || !["weight", "reps", "rpe", "llpReps", "myoReps"].includes(input.dataset.field)) return;
+  if (getFieldError(input.dataset.field, input.value)) return;
+  const activeElement = document.activeElement;
+  if (activeElement !== document.body && activeElement !== input) return;
+  focusNextWorkoutInput(input);
+}
+
 function advanceWorkoutInputOnKeyboardNext(event) {
   const input = event.target.closest("input[data-field]");
   if (!input || !["Enter", "Next"].includes(event.key) || getFieldError(input.dataset.field, input.value)) return;
@@ -3263,6 +3271,7 @@ exerciseList.addEventListener("change", (event) => {
       }
     }
   }
+  advanceWorkoutInputOnChange(input);
 });
 
 exerciseList.addEventListener("keydown", advanceWorkoutInputOnKeyboardNext);
