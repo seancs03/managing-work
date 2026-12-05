@@ -266,6 +266,53 @@ test("display mode switches icons and accessibility state without changing the a
   assert.throws(() => context.applyDisplayMode("invalid"), /Unknown display mode/);
   assert.equal(timerRefreshes, 2);
 });
+test("RPE uses a decimal text keypad and keyboard Next advances without a blur-driven refocus", () => {
+  const classes = new Set();
+  const input = {
+    classList: { add: (value) => classes.add(value) },
+    dataset: {},
+    setAttribute(name, value) { this[name] = value; },
+  };
+  const context = loadFunctions({
+    document: { createElement: () => input, getElementById: () => ({}) },
+    findShadowSet: () => null,
+  }, ["makeInput", "getFieldError", "findNextWorkoutInput", "focusNextWorkoutInput", "advanceWorkoutInputOnKeyboardNext"]);
+  const rpeInput = context.makeInput(
+    { id: "squat", name: "Squat", bailed: false },
+    { id: "set-1", rpe: "8.5" },
+    "rpe",
+    1,
+  );
+  assert.equal(rpeInput.type, "text");
+  assert.equal(rpeInput.inputMode, "decimal");
+  assert.equal(rpeInput.enterKeyHint, "next");
+  assert.equal(context.getFieldError("rpe", "8.5"), "");
+  assert.match(context.getFieldError("rpe", "8.3"), /0.5 steps/);
+
+  const next = { value: "", dataset: { field: "rpe" }, focus(options) { this.focusOptions = options; } };
+  const current = {
+    value: "8", dataset: { field: "reps" },
+    closest: () => current,
+  };
+  context.exerciseList = { querySelectorAll: () => [current, next] };
+  context.workout = { status: "in-progress" };
+  const event = {
+    target: current, key: "Enter",
+    preventDefault() { this.prevented = true; },
+  };
+  context.advanceWorkoutInputOnKeyboardNext(event);
+  assert.equal(event.prevented, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(next.focusOptions)), { preventScroll: true });
+
+  const invalidInput = { value: "1.5", dataset: { field: "reps" } };
+  invalidInput.closest = () => invalidInput;
+  const invalidEvent = {
+    target: invalidInput, key: "Enter",
+    preventDefault() { this.prevented = true; },
+  };
+  context.advanceWorkoutInputOnKeyboardNext(invalidEvent);
+  assert.equal(invalidEvent.prevented, undefined);
+});
 test("clearing technique counts disables them and clears MYO notes without affecting other values", () => {
   const context = loadFunctions({}, ["clearSetTechnique"]);
   const set = { llp: true, llpReps: "3", myo: true, myoReps: "2", myoNotes: ["5", "4"], myoNotesConfirmed: true, weight: "80" };
