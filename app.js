@@ -420,7 +420,9 @@ function clearExerciseRestTimerForDeletedSet(exercise, setId) {
 }
 
 function clearExerciseRestTimerForIncompleteSet(exercise, set) {
-  if (exercise?.restTimer?.setId !== set?.id || isRestTimerSetComplete(set)) return false;
+  const allValuesCleared = ["weight", "reps", "rpe"]
+    .every((field) => String(set?.[field] ?? "").trim() === "");
+  if (exercise?.restTimer?.setId !== set?.id || !allValuesCleared) return false;
   exercise.restTimer = null;
   return true;
 }
