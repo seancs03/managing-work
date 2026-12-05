@@ -328,12 +328,15 @@ test("rest timers use target lower bounds, require a valid committed set and per
     },
     makeId: () => "generated",
   }, [
-    "getFieldError", "findExerciseTarget", "getRestThresholdMs",
+    "getFieldError", "findExerciseTarget", "getRestRangeMs", "getRestThresholdMs",
     "isRestTimerSetComplete", "completeExerciseRestTimer",
     "getExerciseRestElapsedMs", "normalizeWorkout",
   ]);
 
   assert.equal(context.getRestThresholdMs(workout, exercise), 180000);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.getRestRangeMs(workout, exercise))), {
+    min: 180000, max: 300000,
+  });
   assert.equal(context.isRestTimerSetComplete({ ...firstSet, rpe: "" }), false);
   assert.equal(context.isRestTimerSetComplete({ ...firstSet, weight: "X" }), false);
   assert.equal(context.completeExerciseRestTimer(workout, exercise, firstSet, 1000), true);
@@ -372,7 +375,7 @@ test("rest timers are omitted when a target has no usable rest duration", () => 
   const workout = { title: "Upper", week: 1, exercises: [exercise] };
   const context = loadFunctions({
     WORKOUT_TARGETS: { targets: { "1:upper:1": { rest: "unknown" } } },
-  }, ["findExerciseTarget", "getRestThresholdMs"]);
+  }, ["findExerciseTarget", "getRestRangeMs", "getRestThresholdMs"]);
   assert.equal(context.getRestThresholdMs(workout, exercise), null);
   context.WORKOUT_TARGETS.targets["1:upper:1"].rest = "3-5 min";
   assert.equal(context.getRestThresholdMs(workout, exercise), 180000);
@@ -393,7 +396,7 @@ test("sets without a usable target rest duration do not start rest timers", () =
   const context = loadFunctions({
     WORKOUT_TARGETS: { targets: { "1:upper:1": { rest: "" } } },
   }, [
-    "getFieldError", "findExerciseTarget", "getRestThresholdMs",
+    "getFieldError", "findExerciseTarget", "getRestRangeMs", "getRestThresholdMs",
     "isRestTimerSetComplete", "completeExerciseRestTimer",
   ]);
   assert.equal(context.completeExerciseRestTimer(workout, exercise, exercise.sets[0], 1000), false);
@@ -430,7 +433,7 @@ test("only one exercise rest timer is active, and completing a final set clears 
       },
     },
   }, [
-    "getFieldError", "findExerciseTarget", "getRestThresholdMs",
+    "getFieldError", "findExerciseTarget", "getRestRangeMs", "getRestThresholdMs",
     "isRestTimerSetComplete", "completeExerciseRestTimer",
   ]);
   assert.equal(context.completeExerciseRestTimer(workout, first, first.sets[0], 1000), true);
@@ -442,7 +445,7 @@ test("only one exercise rest timer is active, and completing a final set clears 
   assert.equal(last.restTimer, null);
 });
 
-test("rest timer changes from red to green exactly at the target minimum", () => {
+test("rest timer is green within the target range and turns red after its maximum", () => {
   const classes = new Set();
   const display = {
     hidden: true, classList: {
@@ -463,7 +466,7 @@ test("rest timer changes from red to green exactly at the target minimum", () =>
     WORKOUT_TARGETS: { targets: { "1:upper:1": { rest_seconds: "180-300" } } },
     document: { getElementById: () => display },
   }, [
-    "formatWorkoutDuration", "findExerciseTarget", "getRestThresholdMs",
+    "formatWorkoutDuration", "findExerciseTarget", "getRestRangeMs",
     "getExerciseRestElapsedMs", "updateExerciseRestTimerDisplay",
   ]);
   context.updateExerciseRestTimerDisplay(exercise, 180999);
@@ -474,6 +477,14 @@ test("rest timer changes from red to green exactly at the target minimum", () =>
   assert.equal(display.textContent, "03:00");
   assert.equal(classes.has("is-ready"), true);
   assert.equal(display["aria-label"], "Rest elapsed 03:00; target rest reached");
+  context.updateExerciseRestTimerDisplay(exercise, 301000);
+  assert.equal(display.textContent, "05:00");
+  assert.equal(classes.has("is-ready"), true);
+  assert.equal(display["aria-label"], "Rest elapsed 05:00; target rest reached");
+  context.updateExerciseRestTimerDisplay(exercise, 302000);
+  assert.equal(display.textContent, "05:01");
+  assert.equal(classes.has("is-ready"), false);
+  assert.equal(display["aria-label"], "Rest elapsed 05:01; target rest exceeded");
 });
 
 test("saved shadow links stay invisible until activated in this app session", () => {

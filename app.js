@@ -306,19 +306,33 @@ function updateWorkoutTimerDisplay() {
   workoutTimerToggle.title = `${isRunning ? "Pause" : "Resume"} timer`;
 }
 
-function getRestThresholdMs(sourceWorkout, exercise) {
+function getRestRangeMs(sourceWorkout, exercise) {
   if (!sourceWorkout || !exercise) return null;
   const target = findExerciseTarget(sourceWorkout, exercise);
-  const seconds = String(target?.rest_seconds ?? "").match(/^\s*(\d+(?:\.\d+)?)/);
-  if (seconds && Number(seconds[1]) > 0) return Number(seconds[1]) * 1000;
+  const seconds = String(target?.rest_seconds ?? "").match(/^\s*(\d+(?:\.\d+)?)(?:\s*-\s*(\d+(?:\.\d+)?))?/);
+  if (seconds && Number(seconds[1]) > 0) {
+    return {
+      min: Number(seconds[1]) * 1000,
+      max: seconds[2] && Number(seconds[2]) > 0 ? Number(seconds[2]) * 1000 : null,
+    };
+  }
 
   const restText = String(target?.rest ?? "");
-  const amount = restText.match(/^\s*(\d+(?:\.\d+)?)/);
+  const amount = restText.match(/^\s*(\d+(?:\.\d+)?)(?:\s*-\s*(\d+(?:\.\d+)?))?/);
   if (amount && Number(amount[1]) > 0) {
     const multiplier = /min/i.test(restText) ? 60 : /sec/i.test(restText) ? 1 : 0;
-    if (multiplier) return Number(amount[1]) * multiplier * 1000;
+    if (multiplier) {
+      return {
+        min: Number(amount[1]) * multiplier * 1000,
+        max: amount[2] && Number(amount[2]) > 0 ? Number(amount[2]) * multiplier * 1000 : null,
+      };
+    }
   }
   return null;
+}
+
+function getRestThresholdMs(sourceWorkout, exercise) {
+  return getRestRangeMs(sourceWorkout, exercise)?.min ?? null;
 }
 
 function isRestTimerSetComplete(set) {
@@ -368,19 +382,20 @@ function updateExerciseRestTimerDisplay(exercise, now = Date.now()) {
     return;
   }
 
-  const threshold = getRestThresholdMs(workout, exercise);
-  if (!threshold) {
+  const restRange = getRestRangeMs(workout, exercise);
+  if (!restRange?.min) {
     display.hidden = true;
     display.classList.remove("is-ready");
     return;
   }
   const elapsed = getExerciseRestElapsedMs(exercise, now);
-  const ready = elapsed >= threshold;
+  const ready = elapsed >= restRange.min && (restRange.max === null || elapsed <= restRange.max);
+  const exceeded = restRange.max !== null && elapsed > restRange.max;
   display.hidden = false;
   display.textContent = formatWorkoutDuration(elapsed);
   display.classList.toggle("is-ready", ready);
-  display.setAttribute("aria-label", `Rest elapsed ${formatWorkoutDuration(elapsed)}; ${ready ? "target rest reached" : "resting"}`);
-  display.title = ready ? "Target rest reached" : "Resting";
+  display.setAttribute("aria-label", `Rest elapsed ${formatWorkoutDuration(elapsed)}; ${exceeded ? "target rest exceeded" : ready ? "target rest reached" : "resting"}`);
+  display.title = exceeded ? "Target rest exceeded" : ready ? "Target rest reached" : "Resting";
 }
 
 function updateRestTimerDisplays() {
