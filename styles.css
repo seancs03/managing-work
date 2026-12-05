@@ -2700,6 +2700,13 @@ body.intensity-theme .myo-notes-button:focus-visible {
       --theme-tint-deep: color-mix(in srgb, var(--theme-primary) 15%, #ffffff);
     }
 
+    body.intensity-theme[data-display-mode="light"][data-color-scheme="monochrome"] {
+      --theme-border: #555555;
+      --theme-border-strong: #333333;
+      --theme-line: #777777;
+      --line: #777777;
+    }
+
     body.intensity-theme[data-display-mode="light"]:has(.welcome-screen:not([hidden])),
     body[data-display-mode="light"] .welcome-screen {
       background: #ffffff;
