@@ -238,6 +238,7 @@ test("exercise history includes logged days and blank Week 1 sets without changi
 test("display mode switches icons and accessibility state without changing the accent scheme", () => {
   const makeIcon = () => ({ toggleAttribute(name, enabled) { this[name] = enabled; } });
   const moon = makeIcon(), sun = makeIcon(), attributes = {};
+  let timerRefreshes = 0;
   const button = {
     querySelector: (selector) => selector === ".mode-moon" ? moon : sun,
     setAttribute: (name, value) => { attributes[name] = value; },
@@ -245,8 +246,10 @@ test("display mode switches icons and accessibility state without changing the a
   const body = { dataset: { colorScheme: "lime" } }, root = { dataset: {} };
   const context = loadFunctions({
     document: { body, documentElement: root, getElementById: () => button },
+    updateRestTimerDisplays() { timerRefreshes += 1; },
   }, ["applyDisplayMode"]);
   context.applyDisplayMode("light");
+  assert.equal(timerRefreshes, 1);
   assert.equal(body.dataset.displayMode, "light");
   assert.equal(root.dataset.displayMode, "light");
   assert.equal(moon.hidden, true);
@@ -255,11 +258,13 @@ test("display mode switches icons and accessibility state without changing the a
   assert.equal(attributes["aria-label"], "Light mode. Switch to dark mode");
   assert.equal(body.dataset.colorScheme, "lime");
   context.applyDisplayMode("dark");
+  assert.equal(timerRefreshes, 2);
   assert.equal(moon.hidden, false);
   assert.equal(sun.hidden, true);
   assert.equal(attributes["aria-pressed"], "false");
   assert.equal(body.dataset.colorScheme, "lime");
   assert.throws(() => context.applyDisplayMode("invalid"), /Unknown display mode/);
+  assert.equal(timerRefreshes, 2);
 });
 test("clearing technique counts disables them and clears MYO notes without affecting other values", () => {
   const context = loadFunctions({}, ["clearSetTechnique"]);
@@ -352,6 +357,7 @@ test("rest timers use target lower bounds, require a valid committed set and per
     exercises: [{ ...exercise, restTimer: { setId: "set-1", startedAt: 1000 } }],
   });
   assert.equal(restored.exercises[0].restTimer.startedAt, 1000);
+  assert.equal(context.normalizeWorkout({ ...workout, timerStartedAt: null }).timerStartedAt, null);
   assert.equal(context.normalizeWorkout({
     ...workout,
     exercises: [{ ...exercise, restTimer: { setId: "set-1", startedAt: "1000" } }],
@@ -485,6 +491,15 @@ test("rest timer is green within the target range and turns red after its maximu
   assert.equal(display.textContent, "05:01");
   assert.equal(classes.has("is-ready"), false);
   assert.equal(display["aria-label"], "Rest elapsed 05:01; target rest exceeded");
+});
+
+test("deleting the set that started a rest timer clears that timer only", () => {
+  const context = loadFunctions({}, ["clearExerciseRestTimerForDeletedSet"]);
+  const exercise = { restTimer: { setId: "set-1", startedAt: 1000 } };
+  assert.equal(context.clearExerciseRestTimerForDeletedSet(exercise, "other-set"), false);
+  assert.deepEqual(exercise.restTimer, { setId: "set-1", startedAt: 1000 });
+  assert.equal(context.clearExerciseRestTimerForDeletedSet(exercise, "set-1"), true);
+  assert.equal(exercise.restTimer, null);
 });
 
 test("saved shadow links stay invisible until activated in this app session", () => {
@@ -756,10 +771,11 @@ test("cloud save acknowledges only the exact pending snapshot, preserving edits 
   const context = loadFunctions({
     PROFILE_STORAGE_PREFIX: "profile.", selectedProfile: "sean",
     workouts: [workout], selectedWorkoutId: "a", selectedWeek: 1,
-    cloudSaveInFlight: false, cloudSaveQueued: false,
+    cloudSaveInFlight: false, cloudSaveQueued: false, pendingCloudState: null,
     cloudEnabled: true, supabaseClient: {}, storageModeLabel: {},
     localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     writeCloudState: () => new Promise((resolve) => { resolveWrite = resolve; }),
+    applyPendingCloudState() {}, rememberCloudBase() {},
     scheduleCloudSave() {}, showNotice() {}, console,
   }, ["serializeWorkoutState", "stableSerialize", "readPendingCompletions", "saveCloudState"]);
   const saving = context.saveCloudState();
@@ -772,6 +788,58 @@ test("cloud save acknowledges only the exact pending snapshot, preserving edits 
   resolveWrite();
   await retry;
   assert.deepEqual(JSON.parse(storage.get("profile.sean.pending-completions")), {});
+});
+
+test("deferred cloud updates merge independent workout edits and keep local conflicts", () => {
+  const base = {
+    selectedWorkoutId: "a", selectedWeek: 1,
+    workouts: [{ id: "a", title: "A" }, { id: "b", title: "B" }],
+  };
+  let local = {
+    selectedWorkoutId: "a", selectedWeek: 1,
+    workouts: [{ id: "a", title: "Local A" }, { id: "b", title: "B" }],
+  };
+  const remote = {
+    selectedWorkoutId: "a", selectedWeek: 1,
+    workouts: [{ id: "a", title: "Remote A" }, { id: "b", title: "Remote B" }],
+  };
+  let applied = null;
+  let scheduled = 0;
+  const context = loadFunctions({
+    selectedProfile: "sean", cloudBaseProfile: "sean", cloudBaseState: base,
+    pendingCloudState: null, pendingCloudBaseState: null, cloudSaveSnapshot: null,
+    cloudSaveTimer: null, cloudSaveInFlight: true, myoNotesDialog: { open: false },
+    document: { activeElement: {} },
+    HTMLInputElement: class {}, HTMLTextAreaElement: class {}, HTMLSelectElement: class {},
+    serializeWorkoutState: () => local,
+    applyCloudState: (state) => { applied = state; local = state; return true; },
+    scheduleCloudSave() { scheduled += 1; },
+  }, [
+    "stableSerialize", "rememberCloudBase", "mergeConcurrentCloudState",
+    "mergeCloudValue", "queueIncomingCloudState", "applyPendingCloudState",
+  ]);
+  context.queueIncomingCloudState(remote);
+  assert.equal(context.pendingCloudState, remote);
+  context.cloudSaveSnapshot = context.stableSerialize(local);
+  context.queueIncomingCloudState(local);
+  assert.equal(context.pendingCloudState, remote);
+  context.cloudSaveInFlight = false;
+  context.applyPendingCloudState();
+  assert.deepEqual(JSON.parse(JSON.stringify(applied.workouts)), [
+    { id: "a", title: "Local A" }, { id: "b", title: "Remote B" },
+  ]);
+  assert.equal(scheduled, 1);
+  const setBase = {
+    workouts: [{ id: "a", exercises: [{ id: "e", sets: [{ id: "s", weight: "10", reps: "8" }] }] }],
+  };
+  const setLocal = JSON.parse(JSON.stringify(setBase));
+  const setRemote = JSON.parse(JSON.stringify(setBase));
+  setLocal.workouts[0].exercises[0].sets[0].weight = "12";
+  setRemote.workouts[0].exercises[0].sets[0].reps = "10";
+  const mergedSet = context.mergeConcurrentCloudState(setBase, setLocal, setRemote);
+  assert.deepEqual(JSON.parse(JSON.stringify(mergedSet.workouts[0].exercises[0].sets[0])), {
+    id: "s", weight: "12", reps: "10",
+  });
 });
 
 test("exercise substitutions propagate only forward and survive template reload syncing", () => {
@@ -899,6 +967,7 @@ test("refresh reloads cloud data, retains selection, and does not replace concur
     document: { getElementById: (id) => id === "refresh-workout-button" ? button : id === "refresh-feedback" ? feedback : {} },
     window: { scrollX: 0, scrollY: 400, scrollTo() {}, setTimeout() { return 1; }, clearTimeout() {} },
     showNotice: (message) => notices.push(message), console,
+    rememberCloudBase() {},
     supabaseClient: { from: () => ({ select: () => ({ eq: () => ({
       single: () => new Promise((resolve) => { resolveRead = resolve; }),
     }) }) }) },
@@ -1019,7 +1088,10 @@ test("structural undo is recorded separately and non-structural saves keep the p
 test("set-deletion Cancel leaves data untouched and confirmed deletion records undo", () => {
   const callbacks = {};
   let recorded = 0;
-  const exercise = { id: "exercise", name: "Bench", sets: [{ id: "set", weight: "50" }] };
+  const exercise = {
+    id: "exercise", name: "Bench", restTimer: { setId: "set", startedAt: 1000 },
+    sets: [{ id: "set", weight: "50" }],
+  };
   const context = vm.createContext({
     workout: { id: "workout", exercises: [exercise] }, workouts: [],
     document: { getElementById: (id) => ({
@@ -1027,6 +1099,11 @@ test("set-deletion Cancel leaves data untouched and confirmed deletion records u
       close: () => callbacks["delete-set-dialog:close"](), focus() {},
     }) },
     beginStructuralUndo: () => { recorded++; }, applyWorkoutPlanEdit() {}, render() {}, saveWorkout() {},
+    clearExerciseRestTimerForDeletedSet(exercise, setId) {
+      if (exercise.restTimer?.setId !== setId) return false;
+      exercise.restTimer = null;
+      return true;
+    },
   });
 
   test("mirroring off edits only the current week and excluded days stay deleted on reload", () => {
@@ -1086,10 +1163,12 @@ test("set-deletion Cancel leaves data untouched and confirmed deletion records u
   setPending();
   callbacks["cancel-delete-set:click"]();
   assert.equal(exercise.sets.length, 1);
+  assert.deepEqual(exercise.restTimer, { setId: "set", startedAt: 1000 });
   assert.equal(recorded, 0);
   setPending();
   callbacks["confirm-delete-set:click"]();
   assert.equal(exercise.sets.length, 0);
+  assert.equal(exercise.restTimer, null);
   assert.equal(recorded, 1);
 });
 
