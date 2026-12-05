@@ -53,9 +53,10 @@ seven's targets. Unsupported days or positions show no available target.
 The backup itself and its logged workout values are not included in the repository.
 
 During an in-progress workout, after weight, reps and RPE are valid and committed
-for a set, a rest timer appears to the left of the target icon. It uses the lower
-bound of that exercise's target rest range, stays red until that time and turns
-green when reached. If a target has no usable rest duration, no timer is shown.
+for a set, a rest timer appears to the left of the target icon. It stays red
+until the lower bound of that exercise's target rest range, turns green within
+the range, then turns red again after the upper bound. If a target has no usable
+rest duration, no timer is shown.
 Only one exercise timer can be active: completing a set in another exercise
 replaces the previous timer, and completing that exercise's final set clears the
 active timer. Timer start times are saved with the workout, so elapsed rest
