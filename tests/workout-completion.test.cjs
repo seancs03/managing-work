@@ -359,66 +359,54 @@ test("season selector only offers Seasons 1 and 2 at a compact width", () => {
   assert.equal(seasonSelect.value, "2");
   const styles = fs.readFileSync("styles.css", "utf8");
   assert.match(styles, /\.season-select\s*\{[^}]*width:\s*96px/s);
-  assert.match(styles, /@media \(max-width: 480px\)\s*\{\s*\.week-heading\s*\{[^}]*flex-wrap:\s*nowrap/s);
+  assert.match(styles, /@media \(max-width: 480px\)\s*\{[\s\S]*?\.week-heading\s*\{[^}]*flex-wrap:\s*nowrap/s);
+  assert.match(styles, /\.week-heading #week-select\s*\{[^}]*width:\s*82px/s);
+  assert.match(styles, /\.week-heading \.season-select\s*\{[^}]*width:\s*104px/s);
   assert.doesNotMatch(styles, /\.week-heading h2\s*\{[^}]*flex-basis:\s*100%/s);
 });
 
-test("BAIL meter starts fresh per profile season and keeps prior seasons' counts separate", () => {
+test("BAIL meter follows the active season for both profiles and restores prior season totals", () => {
   const bailMeterValues = { sean: 0, kick: 0 };
   const bailMeterAvailable = { sean: false, kick: false };
   const bailMeterSeasons = { sean: 1, kick: 1 };
-  let renders = 0;
-  const context = loadFunctions({
-    bailMeterValues, bailMeterAvailable, bailMeterSeasons,
-    renderBailMeter() { renders++; },
-  }, ["getBailMeterSeason", "countBailedExercises", "updateBailMeterFromCloud"]);
-  const state = {
-    selectedSeason: 2,
-    workouts: [
-      { season: 1, exercises: [{ bailed: true }, { bailed: true }] },
-      { season: 2, exercises: [{ bailed: true }, { bailed: false }] },
-    ],
+  const bailMeterStates = { sean: null, kick: null };
+  const bailMeterCounts = { sean: { textContent: "" }, kick: { textContent: "" } };
+  const bailMeterBars = {
+    sean: { style: {}, title: "" },
+    kick: { style: {}, title: "" },
   };
+  const bailMeterSection = { setAttribute() {} };
+  const stateFor = (countOne, countTwo) => ({
+    selectedSeason: 1,
+    workouts: [
+      { season: 1, exercises: Array.from({ length: countOne }, () => ({ bailed: true })) },
+      { season: 2, exercises: Array.from({ length: countTwo }, () => ({ bailed: true })) },
+    ],
+  });
+  const context = loadFunctions({
+    selectedSeason: 2, bailMeterValues, bailMeterAvailable, bailMeterSeasons, bailMeterStates,
+    bailMeterCounts, bailMeterBars, bailMeterSection,
+  }, ["getBailMeterSeason", "countBailedExercises", "renderBailMeter", "updateBailMeterFromCloud"]);
 
-  context.updateBailMeterFromCloud("kick", state);
-  assert.equal(bailMeterValues.kick, 1);
+  context.updateBailMeterFromCloud("sean", stateFor(2, 0));
+  context.updateBailMeterFromCloud("kick", stateFor(41, 0));
+  assert.equal(bailMeterValues.sean, 0);
+  assert.equal(bailMeterValues.kick, 0);
+  assert.equal(bailMeterSeasons.sean, 2);
   assert.equal(bailMeterSeasons.kick, 2);
   assert.equal(bailMeterAvailable.kick, true);
 
-  state.selectedSeason = 1;
-  context.updateBailMeterFromCloud("kick", state);
-  assert.equal(bailMeterValues.kick, 2);
+  context.selectedSeason = 1;
+  context.renderBailMeter();
+  assert.equal(bailMeterValues.sean, 2);
+  assert.equal(bailMeterValues.kick, 41);
   assert.equal(bailMeterSeasons.kick, 1);
-  assert.equal(renders, 2);
-});
+  assert.equal(bailMeterCounts.kick.textContent, "41");
 
-test("BAIL meter starts fresh per profile season and keeps prior seasons' counts separate", () => {
-  const bailMeterValues = { sean: 0, kick: 0 };
-  const bailMeterAvailable = { sean: false, kick: false };
-  const bailMeterSeasons = { sean: 1, kick: 1 };
-  let renders = 0;
-  const context = loadFunctions({
-    bailMeterValues, bailMeterAvailable, bailMeterSeasons,
-    renderBailMeter() { renders++; },
-  }, ["getBailMeterSeason", "countBailedExercises", "updateBailMeterFromCloud"]);
-  const state = {
-    selectedSeason: 2,
-    workouts: [
-      { season: 1, exercises: [{ bailed: true }, { bailed: true }] },
-      { season: 2, exercises: [{ bailed: true }, { bailed: false }] },
-    ],
-  };
-
-  context.updateBailMeterFromCloud("kick", state);
-  assert.equal(bailMeterValues.kick, 1);
-  assert.equal(bailMeterSeasons.kick, 2);
-  assert.equal(bailMeterAvailable.kick, true);
-
-  state.selectedSeason = 1;
-  context.updateBailMeterFromCloud("kick", state);
-  assert.equal(bailMeterValues.kick, 2);
-  assert.equal(bailMeterSeasons.kick, 1);
-  assert.equal(renders, 2);
+  context.selectedSeason = 2;
+  context.renderBailMeter();
+  assert.equal(bailMeterValues.sean, 0);
+  assert.equal(bailMeterValues.kick, 0);
 });
 
 test("saving a workout persists the selected season for later sessions", () => {
