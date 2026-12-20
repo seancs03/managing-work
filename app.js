@@ -194,56 +194,92 @@ function createWorkout(title, templateId = makeId(), templateStartWeek = selecte
   };
 }
 
-function getSeasonNumbers(allWorkouts) {
-  return [...new Set([1, ...allWorkouts
-    .map((item) => item.season)
-    .filter((season) => Number.isInteger(season) && season >= 1)])]
-    .sort((a, b) => a - b);
-}
-
-function createSeasonWorkouts(sourceWorkouts, season) {
+function createSeasonTwoWorkouts(existingSeasonTwo = []) {
+  const program = globalThis.WORKOUT_SEASON_2;
+  if (!program || typeof program.version !== "string" || !Array.isArray(program.workouts)) {
+    throw new Error("The Season 2 training plan couldn't be loaded.");
+  }
   const templateIds = new Map();
   const planIds = new Map();
-  const remap = (mapping, sourceId) => {
-    if (!mapping.has(sourceId)) mapping.set(sourceId, makeId());
-    return mapping.get(sourceId);
+  const planIdFor = (mapping, key) => {
+    if (!mapping.has(key)) mapping.set(key, makeId());
+    return mapping.get(key);
   };
   const createdAt = new Date().toISOString();
-  return sourceWorkouts.map((source) => ({
-    ...source,
-    id: makeId(),
-    season,
-    templateId: remap(templateIds, source.templateId),
-    status: "planned",
-    timerElapsedMs: 0,
-    timerStartedAt: null,
-    createdAt,
-    startedAt: createdAt,
-    shadowWorkoutId: null,
-    sessionNotes: ["", ""],
-    exercises: source.exercises.map((exercise) => ({
-      ...exercise,
-      id: makeId(),
-      planId: remap(planIds, exercise.planId),
-      bailed: false,
-      restTimer: null,
-      bailSnapshot: null,
-      sets: exercise.sets.map((set) => ({
-        ...set,
-        id: makeId(),
-        planId: remap(planIds, set.planId),
-        weight: "",
-        reps: "",
-        rpe: "",
-        llp: false,
-        llpReps: "",
-        myo: false,
-        myoReps: "",
-        myoNotes: [],
-        myoNotesConfirmed: false,
-      })),
-    })),
-  }));
+  const previousByWorkout = new Map(existingSeasonTwo.map((item) => [`${item.week}:${item.title}`, item]));
+  return program.workouts.map((plan) => {
+    const previous = previousByWorkout.get(`${plan.week}:${plan.title}`);
+    const templateId = templateIds.get(plan.title) ?? previous?.templateId ?? makeId();
+    templateIds.set(plan.title, templateId);
+    const exercises = plan.exercises.map((exercisePlan, exerciseIndex) => {
+      const previousExercise = previous?.exercises.find((item) => item.name === exercisePlan.name);
+      const exercisePlanId = planIdFor(planIds, `${plan.title}:exercise:${exerciseIndex}`);
+      const sets = Array.from({ length: exercisePlan.sets }, (_, setIndex) => {
+        const previousSet = previousExercise?.sets[setIndex];
+        return {
+          ...(previousSet ?? {}),
+          id: previousSet?.id ?? makeId(),
+          planId: planIdFor(planIds, `${plan.title}:exercise:${exerciseIndex}:set:${setIndex}`),
+          weight: previousSet?.weight ?? "",
+          reps: previousSet?.reps ?? "",
+          rpe: previousSet?.rpe ?? "",
+          llp: previousSet?.llp === true,
+          llpReps: previousSet?.llpReps ?? "",
+          myo: previousSet?.myo === true,
+          myoReps: previousSet?.myoReps ?? "",
+          myoNotes: Array.isArray(previousSet?.myoNotes) ? previousSet.myoNotes : [],
+          myoNotesConfirmed: previousSet?.myoNotesConfirmed === true,
+        };
+      });
+      return {
+        id: previousExercise?.id ?? makeId(),
+        planId: exercisePlanId,
+        name: exercisePlan.name,
+        setup: previousExercise?.setup ?? "",
+        bailed: previousExercise?.bailed === true,
+        restTimer: previousExercise?.restTimer
+          && sets.some((set) => set.id === previousExercise.restTimer.setId)
+          ? previousExercise.restTimer : null,
+        bailSnapshot: previousExercise?.bailSnapshot ?? null,
+        sets,
+      };
+    });
+    return {
+      id: previous?.id ?? makeId(),
+      season: 2,
+      seasonPlanId: program.version,
+      templateId,
+      templateStartWeek: 1,
+      templateEndWeek: 12,
+      planCustomized: plan.week > 1,
+      planIsolated: false,
+      excludedWeeks: [],
+      title: plan.title,
+      week: plan.week,
+      status: previous?.status ?? "planned",
+      timerElapsedMs: previous?.timerElapsedMs ?? 0,
+      timerStartedAt: previous?.timerStartedAt ?? null,
+      createdAt: previous?.createdAt ?? createdAt,
+      startedAt: previous?.startedAt ?? createdAt,
+      shadowWorkoutId: null,
+      sessionNotes: previous?.sessionNotes ?? ["", ""],
+      exercises,
+    };
+  });
+}
+
+function ensureSeasonTwoPlan(allWorkouts, createIfMissing = false) {
+  const existingSeasonTwo = allWorkouts.filter((item) => item.season === 2);
+  if (existingSeasonTwo.length === 0 && !createIfMissing) return false;
+  const programVersion = globalThis.WORKOUT_SEASON_2?.version;
+  if (existingSeasonTwo.length > 0
+    && existingSeasonTwo.every((item) => item.seasonPlanId === programVersion)) return false;
+
+  const nextSeasonTwo = createSeasonTwoWorkouts(existingSeasonTwo);
+  allWorkouts.splice(0, allWorkouts.length,
+    ...allWorkouts.filter((item) => item.season !== 2),
+    ...nextSeasonTwo);
+  return true;
 }
 
 function showNotice(message) {
@@ -622,6 +658,7 @@ function normalizeWorkout(source) {
   const normalizedWorkout = {
     id: typeof source.id === "string" ? source.id : makeId(),
     season: Number.isInteger(source.season) && source.season >= 1 ? source.season : 1,
+    seasonPlanId: typeof source.seasonPlanId === "string" ? source.seasonPlanId : null,
     templateId: typeof source.templateId === "string" ? source.templateId : null,
     templateStartWeek: Number.isInteger(source.templateStartWeek)
       && source.templateStartWeek >= 1
@@ -931,6 +968,11 @@ function loadWorkouts() {
       const previousCount = workouts.length;
       const templatesChanged = prepareWorkoutTemplates(workouts);
       needsSave ||= templatesChanged;
+      const previousSelection = workouts.find((item) => item.id === parsed.selectedWorkoutId);
+      const requestedSeason = parsed.selectedSeason === 2
+        || (!Number.isInteger(parsed.selectedSeason) && previousSelection?.season === 2) ? 2 : 1;
+      const seasonTwoChanged = ensureSeasonTwoPlan(workouts, requestedSeason === 2);
+      needsSave ||= seasonTwoChanged;
       needsSave ||= workouts.length !== previousCount;
       workouts.forEach((item) => {
         const shadow = workouts.find((source) => source.id === item.shadowWorkoutId);
@@ -940,9 +982,7 @@ function loadWorkouts() {
           item.shadowWorkoutId = null;
         }
       });
-      const selectedSeason = Number.isInteger(parsed.selectedSeason) && parsed.selectedSeason >= 1
-        ? parsed.selectedSeason
-        : workouts.find((item) => item.id === parsed.selectedWorkoutId)?.season ?? 1;
+      const selectedSeason = requestedSeason;
       const selectedWorkoutId = workouts.some((item) =>
         item.id === parsed.selectedWorkoutId && item.season === selectedSeason,
       )
@@ -1288,7 +1328,8 @@ function parseProfileBackup(text, profile) {
     || state.selectedWeek < 1 || state.selectedWeek > 12 || Number.isNaN(Date.parse(backup.createdAt))) {
     throw new Error("The backup contains invalid profile data.");
   }
-  if (state.selectedSeason !== undefined && (!Number.isInteger(state.selectedSeason) || state.selectedSeason < 1)) {
+  if (state.selectedSeason !== undefined
+    && (!Number.isInteger(state.selectedSeason) || state.selectedSeason < 1 || state.selectedSeason > 2)) {
     throw new Error("The backup contains an invalid selected season.");
   }
   const ids = new Set();
@@ -1404,9 +1445,9 @@ function restoreProfileState(state) {
     ...item,
     season: Number.isInteger(item.season) && item.season >= 1 ? item.season : 1,
   }));
-  const restoredSeason = Number.isInteger(state.selectedSeason) && state.selectedSeason >= 1
-    ? state.selectedSeason
-    : restoredWorkouts.find((item) => item.id === state.selectedWorkoutId)?.season ?? 1;
+  const restoredSeason = state.selectedSeason === 2
+    || (!Number.isInteger(state.selectedSeason)
+      && restoredWorkouts.find((item) => item.id === state.selectedWorkoutId)?.season === 2) ? 2 : 1;
   state = { ...state, workouts: restoredWorkouts, selectedSeason: restoredSeason };
   const pending = Object.create(null);
   workouts.forEach((item) => { pending[item.id] = null; });
@@ -2388,26 +2429,19 @@ function renderWeekOptions() {
 }
 
 function renderSeasonOptions() {
-  const seasons = getSeasonNumbers(workouts);
-  if (!seasons.includes(selectedSeason)) seasons.push(selectedSeason);
-  seasons.sort((a, b) => a - b);
   seasonSelect.replaceChildren();
-  seasons.forEach((season) => {
+  [1, 2].forEach((season) => {
     const option = document.createElement("option");
     option.value = String(season);
     option.textContent = `Season ${season}`;
     option.selected = season === selectedSeason;
     seasonSelect.append(option);
   });
-  const createOption = document.createElement("option");
-  createOption.value = "new";
-  createOption.textContent = `+ New season (${Math.max(...seasons) + 1})`;
-  createOption.disabled = !workouts.some((item) => item.season === Math.max(...seasons));
-  seasonSelect.append(createOption);
   seasonSelect.value = String(selectedSeason);
 }
 
 function selectSeason(season) {
+  if (season === 2) ensureSeasonTwoPlan(workouts, true);
   selectedSeason = season;
   selectedWeek = 1;
   workout = workouts.find((item) => item.season === season && item.week === selectedWeek) ?? null;
@@ -2415,34 +2449,6 @@ function selectSeason(season) {
   render();
   saveWorkout();
   document.getElementById("announcements").textContent = `Season ${season} selected.`;
-}
-
-function createNextSeason() {
-  const seasons = getSeasonNumbers(workouts);
-  const sourceSeason = Math.max(...seasons);
-  const nextSeason = sourceSeason + 1;
-  const sourceWorkouts = workouts.filter((item) => item.season === sourceSeason);
-  if (sourceWorkouts.length === 0) {
-    showNotice(`Season ${sourceSeason} has no workout plan to copy.`);
-    renderSeasonOptions();
-    return;
-  }
-  const newWorkouts = createSeasonWorkouts(sourceWorkouts, nextSeason);
-  if (newWorkouts.length === 0) {
-    showNotice("A new season couldn't be created because the current season has no workout days.");
-    renderSeasonOptions();
-    return;
-  }
-  beginStructuralUndo(`Create Season ${nextSeason}`);
-  workouts.push(...newWorkouts);
-  selectedSeason = nextSeason;
-  workout = newWorkouts.find((item) => item.week === 1) ?? newWorkouts[0];
-  selectedWeek = workout.week;
-  selectedWorkoutId = workout.id;
-  render();
-  saveWorkout();
-  document.getElementById("announcements").textContent =
-    `Season ${nextSeason} created with a clean copy of Season ${sourceSeason}'s 12-week plan.`;
 }
 
 function renderSetRow(exercise, set, index) {
@@ -2742,12 +2748,8 @@ weekSelect.addEventListener("change", () => {
 });
 
 seasonSelect.addEventListener("change", () => {
-  if (seasonSelect.value === "new") {
-    createNextSeason();
-    return;
-  }
   const season = Number(seasonSelect.value);
-  if (Number.isInteger(season) && getSeasonNumbers(workouts).includes(season)) selectSeason(season);
+  if (season === 1 || season === 2) selectSeason(season);
 });
 
 function findNextWorkoutInput(currentInput = null) {

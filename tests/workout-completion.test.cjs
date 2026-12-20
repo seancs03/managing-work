@@ -4,6 +4,9 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 
 const source = fs.readFileSync("app.js", "utf8");
+const seasonProgramContext = vm.createContext({});
+vm.runInContext(fs.readFileSync("workout-season-2.js", "utf8"), seasonProgramContext);
+const seasonTwoProgram = JSON.parse(JSON.stringify(seasonProgramContext.WORKOUT_SEASON_2));
 test("refresh preserves active shadows but clears completed, removed and deleted workouts", () => {
   const refreshed = [
     { id: "active", status: "in-progress", shadowWorkoutId: "source" },
@@ -207,76 +210,65 @@ test("equipment setup survives normalization, mirroring, isolated edits and undo
   assert.equal(newWeeks[11].exercises[0].restTimer, null);
 });
 
-test("creating a season copies the latest 12-week plan with fresh IDs and blank workout logs", () => {
+test("Season 2 uses the canonical 12-week plan instead of Season 1's exercises", () => {
   let id = 0;
-  const sourceWorkouts = Array.from({ length: 60 }, (_, index) => {
-    const week = Math.floor(index / 5) + 1;
-    const day = index % 5;
-    return {
-      id: `source-workout-${index}`, season: 1, templateId: `source-template-${day}`,
-      templateStartWeek: 1, week, title: `Day ${day}`, status: "completed",
-      timerElapsedMs: 120000, timerStartedAt: null, shadowWorkoutId: `shadow-${index}`,
-      sessionNotes: ["Tough", "Strong"], exercises: [{
-        id: `source-exercise-${index}`, planId: `source-exercise-plan-${day}`,
-        name: `Exercise ${day}`, bailed: true, restTimer: { setId: `source-set-${index}`, startedAt: 123 },
-        bailSnapshot: [{ id: "snapshot" }], sets: [{
-          id: `source-set-${index}`, planId: `source-set-plan-${day}`,
-          weight: "80", reps: "8", rpe: "9", llp: true, llpReps: "2",
-          myo: true, myoReps: "3", myoNotes: ["5"], myoNotesConfirmed: true,
-        }],
-      }],
-    };
-  });
-  let saved = 0;
+  const firstCanonicalWorkout = seasonTwoProgram.workouts[0];
+  const existingSeasonTwo = [{
+    id: "old-season-two-upper", season: 2, week: 1, title: firstCanonicalWorkout.title,
+    templateId: "old-season-two-template", status: "planned",
+    exercises: [{
+      id: "old-bench", planId: "old-bench-plan", name: firstCanonicalWorkout.exercises[0].name,
+      sets: [
+        { id: "old-set-1", weight: "80", reps: "8", rpe: "8" },
+        { id: "old-set-2", weight: "85", reps: "7", rpe: "9" },
+        { id: "old-set-3", weight: "90", reps: "5", rpe: "10" },
+      ],
+    }, {
+      id: "wrong-season-one-exercise", planId: "wrong-plan", name: "Exercise from Season 1",
+      sets: [{ id: "wrong-set", weight: "999", reps: "1", rpe: "10" }],
+    }],
+  }];
+  const seasonOne = [{
+    id: "season-one-workout", season: 1, week: 1, title: "Personal plan",
+    exercises: [{ name: "Season 1 only exercise", sets: [{ weight: "100", reps: "3" }] }],
+  }];
   const context = loadFunctions({
-    workouts: sourceWorkouts, selectedSeason: 1, selectedWeek: 12,
-    selectedWorkoutId: sourceWorkouts[59].id, workout: sourceWorkouts[59],
+    workouts: [...seasonOne, ...existingSeasonTwo],
+    WORKOUT_SEASON_2: seasonTwoProgram,
     makeId: () => `generated-${++id}`,
-    beginStructuralUndo() {}, render() {}, saveWorkout() { saved++; },
-    document: { getElementById: () => ({}) },
-    showNotice(message) { throw new Error(message); },
-  }, ["getSeasonNumbers", "createSeasonWorkouts", "createNextSeason"]);
+  }, ["createSeasonTwoWorkouts", "ensureSeasonTwoPlan", "createWorkout",
+    "syncWorkoutPlan", "prepareWorkoutTemplates"]);
 
-  context.createNextSeason();
-
+  assert.equal(context.ensureSeasonTwoPlan(context.workouts), true);
   const created = context.workouts.filter((item) => item.season === 2);
   assert.equal(created.length, 60);
   assert.deepEqual([...new Set(created.map((item) => item.week))], Array.from({ length: 12 }, (_, i) => i + 1));
-  assert.equal(new Set(created.map((item) => item.id)).size, 60);
-  assert.equal(new Set(created.map((item) => item.templateId)).size, 5);
-  for (const item of created) {
-    const source = sourceWorkouts.find((original) => original.week === item.week && original.title === item.title);
-    assert.ok(source);
-    assert.notEqual(item.id, source.id);
-    assert.notEqual(item.templateId, source.templateId);
-    assert.equal(item.status, "planned");
-    assert.equal(item.timerElapsedMs, 0);
-    assert.equal(item.timerStartedAt, null);
-    assert.equal(item.shadowWorkoutId, null);
-    assert.deepEqual(Array.from(item.sessionNotes), ["", ""]);
-    assert.equal(item.exercises[0].bailed, false);
-    assert.equal(item.exercises[0].restTimer, null);
-    assert.equal(item.exercises[0].bailSnapshot, null);
-    assert.notEqual(item.exercises[0].planId, source.exercises[0].planId);
-    assert.notEqual(item.exercises[0].sets[0].id, source.exercises[0].sets[0].id);
-    assert.notEqual(item.exercises[0].sets[0].planId, source.exercises[0].sets[0].planId);
-    assert.deepEqual({
-      weight: item.exercises[0].sets[0].weight, reps: item.exercises[0].sets[0].reps,
-      rpe: item.exercises[0].sets[0].rpe, llp: item.exercises[0].sets[0].llp,
-      llpReps: item.exercises[0].sets[0].llpReps, myo: item.exercises[0].sets[0].myo,
-      myoReps: item.exercises[0].sets[0].myoReps,
-      myoNotes: Array.from(item.exercises[0].sets[0].myoNotes),
-      myoNotesConfirmed: item.exercises[0].sets[0].myoNotesConfirmed,
-    }, {
-      weight: "", reps: "", rpe: "", llp: false, llpReps: "",
-      myo: false, myoReps: "", myoNotes: [], myoNotesConfirmed: false,
-    });
+  assert.deepEqual(context.workouts.filter((item) => item.season === 1), seasonOne);
+  assert.equal(created[0].id, "old-season-two-upper");
+  assert.equal(created[0].seasonPlanId, seasonTwoProgram.version);
+  assert.equal(created[0].exercises[0].sets.length, 2);
+  assert.equal(created[0].exercises[0].sets[0].weight, "80");
+  assert.equal(created[0].exercises[0].sets[1].reps, "7");
+  assert.equal(created[0].exercises.some((exercise) => exercise.name === "Exercise from Season 1"), false);
+  assert.equal(created[0].exercises[1].name, firstCanonicalWorkout.exercises[1].name);
+  assert.equal(created[0].exercises[1].sets[0].weight, "");
+  assert.equal(created[0].planCustomized, false);
+  assert.equal(created[5].planCustomized, true);
+
+  for (const workout of created) {
+    const expected = seasonTwoProgram.workouts.find((plan) =>
+      plan.week === workout.week && plan.title === workout.title);
+    assert.ok(expected);
+    assert.deepEqual(workout.exercises.map((exercise) => ({
+      name: exercise.name, sets: exercise.sets.length,
+    })), expected.exercises);
+    assert.equal(workout.shadowWorkoutId, null);
+    assert.equal(workout.seasonPlanId, seasonTwoProgram.version);
   }
-  assert.equal(context.selectedSeason, 2);
-  assert.equal(context.selectedWeek, 1);
-  assert.equal(context.workout.week, 1);
-  assert.equal(context.selectedWorkoutId, context.workout.id);
-  assert.equal(saved, 1);
+  const beforeReload = created.map((workout) => JSON.stringify(workout.exercises));
+  context.prepareWorkoutTemplates(created);
+  assert.deepEqual(created.map((workout) => JSON.stringify(workout.exercises)), beforeReload);
+  assert.equal(context.ensureSeasonTwoPlan(context.workouts), false);
 });
 
 test("workout template edits and legacy template grouping stay within their season", () => {
@@ -311,7 +303,7 @@ test("workout template edits and legacy template grouping stay within their seas
   assert.notEqual(legacy[0].templateId, legacy[1].templateId);
 });
 
-test("saved profiles migrate old workouts to Season 1 and retain the selected season", () => {
+test("saved profiles migrate old workouts and replace outdated Season 2 plans", () => {
   const legacyState = {
     selectedWorkoutId: "legacy", selectedWeek: 1,
     workouts: [{
@@ -323,8 +315,10 @@ test("saved profiles migrate old workouts to Season 1 and retain the selected se
   const loadWithState = (state) => loadFunctions({
     selectedProfile: "sean", selectedWeek: 1, selectedSeason: 1,
     storageKey: "profile.sean", localStorage: { getItem: () => JSON.stringify(state) },
+    WORKOUT_SEASON_2: seasonTwoProgram,
     makeId: () => "generated", showNotice(message) { throw new Error(message); },
-  }, ["createWorkout", "normalizeWorkout", "syncWorkoutPlan", "prepareWorkoutTemplates", "loadWorkouts"])
+  }, ["createWorkout", "createSeasonTwoWorkouts", "ensureSeasonTwoPlan",
+    "normalizeWorkout", "syncWorkoutPlan", "prepareWorkoutTemplates", "loadWorkouts"])
     .loadWorkouts();
 
   const migrated = loadWithState(legacyState);
@@ -337,12 +331,32 @@ test("saved profiles migrate old workouts to Season 1 and retain the selected se
     selectedWorkoutId: "season-two",
     workouts: [
       { ...legacyState.workouts[0], season: 1 },
-      { ...legacyState.workouts[0], id: "season-two", season: 2 },
+      {
+        ...legacyState.workouts[0], id: "season-two", season: 2,
+        title: seasonTwoProgram.workouts[0].title,
+      },
     ],
   });
   assert.equal(seasonTwo.selectedSeason, 2);
   assert.equal(seasonTwo.selectedWorkoutId, "season-two");
   assert.ok(seasonTwo.workouts.every((item) => item.season === 1 || item.season === 2));
+  assert.equal(seasonTwo.workouts.filter((item) => item.season === 2).length, 60);
+  assert.equal(seasonTwo.workouts.find((item) => item.id === "season-two").seasonPlanId, seasonTwoProgram.version);
+});
+
+test("season selector only offers Seasons 1 and 2 at a compact width", () => {
+  const seasonSelect = {
+    options: [],
+    replaceChildren() { this.options = []; },
+    append(option) { this.options.push(option); },
+  };
+  const context = loadFunctions({
+    selectedSeason: 2, seasonSelect, document: { createElement: () => ({}) },
+  }, ["renderSeasonOptions"]);
+  context.renderSeasonOptions();
+  assert.deepEqual(seasonSelect.options.map((option) => option.textContent), ["Season 1", "Season 2"]);
+  assert.equal(seasonSelect.value, "2");
+  assert.match(fs.readFileSync("styles.css", "utf8"), /\.season-select\s*\{[^}]*width:\s*90px/s);
 });
 
 test("saving a workout persists the selected season for later sessions", () => {
@@ -1203,7 +1217,7 @@ test("backup round-trip preserves all profile values and rejects wrong users and
   assert.throws(() => context.parseProfileBackup(text, "kick"), /different user/);
   assert.throws(() => context.parseProfileBackup("{}", "sean"), /backup file/);
   backup.state.selectedSeason = 3;
-  assert.throws(() => context.parseProfileBackup(JSON.stringify(backup), "sean"), /doesn't match its selected season/);
+  assert.throws(() => context.parseProfileBackup(JSON.stringify(backup), "sean"), /invalid selected season/);
   backup.state.selectedSeason = 2;
   backup.state.workouts[0].exercises[0].sets[0].myoNotes = "invalid";
   assert.throws(() => context.parseProfileBackup(JSON.stringify(backup), "sean"), /invalid set/);
@@ -1273,6 +1287,15 @@ test("targets follow week, day and current position, including replacement exerc
   vm.runInContext(fs.readFileSync("workout-targets.js", "utf8"), dataContext);
   const data = dataContext.window.WORKOUT_TARGETS;
   assert.equal(Object.keys(data.targets).length, 408);
+  for (const plan of seasonTwoProgram.workouts) {
+    const day = plan.title.toLowerCase().replace(/\s+day$/, "").replace(/^leg$/, "legs");
+    plan.exercises.forEach((exercise, index) => {
+      const target = data.targets[`${plan.week}:${day}:${index + 1}`];
+      assert.ok(target, `Missing target for ${plan.week}:${day}:${index + 1}`);
+      const targetSets = Number(/^\s*(\d+)/.exec(target.working_sets)?.[1]);
+      assert.equal(exercise.sets, targetSets, `${plan.week} ${plan.title}: ${exercise.name}`);
+    });
+  }
   const context = loadFunctions({ WORKOUT_TARGETS: data }, ["findExerciseTarget"]);
   for (const [key, expected] of Object.entries(data.targets)) {
       const [week, day, order] = key.split(":");
