@@ -28,7 +28,7 @@ jobs:
 
       - name: Stamp asset cache versions
         run: |
-          sed -i -E "s/(styles\.css|workout-targets\.js|app\.js)\?v=[A-Za-z0-9_-]+/\1?v=${GITHUB_SHA::8}/" index.html
+          sed -i -E "s/(styles\.css|workout-targets\.js|workout-season-2\.js|app\.js)\?v=[A-Za-z0-9_-]+/\1?v=${GITHUB_SHA::8}/" index.html
           if ! git diff --quiet; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
