@@ -10,6 +10,9 @@ const seasonTwoProgram = JSON.parse(JSON.stringify(seasonProgramContext.WORKOUT_
 const substitutionProgramContext = vm.createContext({ window: {} });
 vm.runInContext(fs.readFileSync("workout-substitutions.js", "utf8"), substitutionProgramContext);
 const workoutSubstitutions = JSON.parse(JSON.stringify(substitutionProgramContext.window.WORKOUT_SUBSTITUTIONS));
+const notesProgramContext = vm.createContext({ window: {} });
+vm.runInContext(fs.readFileSync("workout-notes.js", "utf8"), notesProgramContext);
+const workoutNotes = JSON.parse(JSON.stringify(notesProgramContext.window.WORKOUT_NOTES));
 test("refresh preserves active shadows but clears completed, removed and deleted workouts", () => {
   const refreshed = [
     { id: "active", status: "in-progress", shadowWorkoutId: "source" },
@@ -1401,6 +1404,27 @@ test("prescribed substitutions match the Season 2 plan in both program blocks", 
   assert.equal(context.findExerciseSubstitutions({ ...foundation, title: "Cardio day" }, foundation.exercises[0]), null);
   const renamed = { name: "Custom exercise" };
   assert.equal(context.findExerciseSubstitutions({ ...foundation, exercises: [renamed] }, renamed), null);
+});
+
+test("prescribed exercise notes match each Season 2 plan day and block", () => {
+  const context = loadFunctions({ WORKOUT_NOTES: workoutNotes }, ["findExerciseNote"]);
+  for (const plan of seasonTwoProgram.workouts) {
+    const workout = { ...plan, season: 2 };
+    for (const [index, exercise] of workout.exercises.entries()) {
+      const note = context.findExerciseNote(workout, exercise);
+      assert.equal(typeof note, "string", `Missing note for Week ${plan.week} ${plan.title}, exercise ${index + 1}`);
+      assert.ok(note.length > 0);
+    }
+  }
+  const foundation = { season: 2, week: 1, title: "Upper day", exercises: [{ name: "45° Incline Barbell Press" }] };
+  const ramping = { season: 2, week: 6, title: "Upper day", exercises: [{ name: "45° Incline DB Press" }] };
+  assert.match(context.findExerciseNote(foundation, foundation.exercises[0]), /maintaining tension on the pecs/);
+  assert.match(context.findExerciseNote(ramping, ramping.exercises[0]), /maintaining tension on the pecs/);
+  assert.equal(context.findExerciseNote({ ...foundation, season: 1 }, foundation.exercises[0]), null);
+  assert.equal(context.findExerciseNote({ ...foundation, week: 13 }, foundation.exercises[0]), null);
+  assert.equal(context.findExerciseNote({ ...foundation, title: "Cardio day" }, foundation.exercises[0]), null);
+  const renamed = { name: "Custom exercise" };
+  assert.equal(context.findExerciseNote({ ...foundation, exercises: [renamed] }, renamed), null);
 });
 
 test("structural undo restores deleted weeks/exercises/sets with logs and preserves later logged edits", () => {

@@ -2191,6 +2191,13 @@ body.intensity-theme .myo-notes-button:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.exercise-note-content {
+  margin: 0;
+  color: var(--ink);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
 #exercise-edit-form :is(input, textarea) {
   width: 100%;
   min-width: 0;
