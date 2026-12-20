@@ -35,6 +35,7 @@ const workoutTitle = document.getElementById("workout-title");
 const workoutList = document.getElementById("workout-list");
 const workoutPlanner = document.querySelector(".workout-planner");
 const weekSelect = document.getElementById("week-select");
+const seasonSelect = document.getElementById("season-select");
 const workoutContextMenu = document.getElementById("workout-context-menu");
 const deleteWorkoutButton = document.getElementById("delete-workout-button");
 const deleteWorkoutDayButton = document.getElementById("delete-workout-day-button");
@@ -173,9 +174,10 @@ function updateBailMeterFromCloud(profile, state, profileExists = true) {
   renderBailMeter();
 }
 
-function createWorkout(title, templateId = makeId(), templateStartWeek = selectedWeek) {
+function createWorkout(title, templateId = makeId(), templateStartWeek = selectedWeek, season = selectedSeason) {
   return {
     id: makeId(),
+    season,
     templateId,
     templateStartWeek,
     planCustomized: false,
@@ -190,6 +192,58 @@ function createWorkout(title, templateId = makeId(), templateStartWeek = selecte
     sessionNotes: ["", ""],
     exercises: [],
   };
+}
+
+function getSeasonNumbers(allWorkouts) {
+  return [...new Set([1, ...allWorkouts
+    .map((item) => item.season)
+    .filter((season) => Number.isInteger(season) && season >= 1)])]
+    .sort((a, b) => a - b);
+}
+
+function createSeasonWorkouts(sourceWorkouts, season) {
+  const templateIds = new Map();
+  const planIds = new Map();
+  const remap = (mapping, sourceId) => {
+    if (!mapping.has(sourceId)) mapping.set(sourceId, makeId());
+    return mapping.get(sourceId);
+  };
+  const createdAt = new Date().toISOString();
+  return sourceWorkouts.map((source) => ({
+    ...source,
+    id: makeId(),
+    season,
+    templateId: remap(templateIds, source.templateId),
+    status: "planned",
+    timerElapsedMs: 0,
+    timerStartedAt: null,
+    createdAt,
+    startedAt: createdAt,
+    shadowWorkoutId: null,
+    sessionNotes: ["", ""],
+    exercises: source.exercises.map((exercise) => ({
+      ...exercise,
+      id: makeId(),
+      planId: remap(planIds, exercise.planId),
+      bailed: false,
+      restTimer: null,
+      bailSnapshot: null,
+      sets: exercise.sets.map((set) => ({
+        ...set,
+        id: makeId(),
+        planId: remap(planIds, set.planId),
+        weight: "",
+        reps: "",
+        rpe: "",
+        llp: false,
+        llpReps: "",
+        myo: false,
+        myoReps: "",
+        myoNotes: [],
+        myoNotesConfirmed: false,
+      })),
+    })),
+  }));
 }
 
 function showNotice(message) {
@@ -567,6 +621,7 @@ function downloadWorkoutProof(sourceWorkout) {
 function normalizeWorkout(source) {
   const normalizedWorkout = {
     id: typeof source.id === "string" ? source.id : makeId(),
+    season: Number.isInteger(source.season) && source.season >= 1 ? source.season : 1,
     templateId: typeof source.templateId === "string" ? source.templateId : null,
     templateStartWeek: Number.isInteger(source.templateStartWeek)
       && source.templateStartWeek >= 1
@@ -685,12 +740,14 @@ function syncWorkoutPlan(sourceWorkout, allWorkouts, createMissingWeeks = true, 
     });
   });
 
-  let peers = allWorkouts.filter((item) => item.templateId === sourceWorkout.templateId);
+  let peers = allWorkouts.filter((item) =>
+    item.season === sourceWorkout.season && item.templateId === sourceWorkout.templateId,
+  );
   if (createMissingWeeks) {
     for (let week = sourceWorkout.week; week <= (sourceWorkout.templateEndWeek ?? 12); week += 1) {
       if (sourceWorkout.excludedWeeks?.includes(week)) continue;
       if (peers.some((item) => item.week === week)) continue;
-      const peer = createWorkout(sourceWorkout.title, sourceWorkout.templateId, templateStartWeek);
+      const peer = createWorkout(sourceWorkout.title, sourceWorkout.templateId, templateStartWeek, sourceWorkout.season);
       peer.week = week;
       peer.exercises = sourceWorkout.exercises.map((exercise) => ({
         id: makeId(),
@@ -714,7 +771,9 @@ function syncWorkoutPlan(sourceWorkout, allWorkouts, createMissingWeeks = true, 
       }));
       allWorkouts.push(peer);
     }
-    peers = allWorkouts.filter((item) => item.templateId === sourceWorkout.templateId);
+    peers = allWorkouts.filter((item) =>
+      item.season === sourceWorkout.season && item.templateId === sourceWorkout.templateId,
+    );
   }
 
   peers.forEach((peer) => {
@@ -769,7 +828,8 @@ function syncWorkoutPlan(sourceWorkout, allWorkouts, createMissingWeeks = true, 
 function propagateExerciseName(sourceWorkout, exercise, allWorkouts) {
   if (!mirroringEnabled) return;
   allWorkouts.forEach((peer) => {
-    if (peer.templateId !== sourceWorkout.templateId || peer.week <= sourceWorkout.week) return;
+    if (peer.season !== sourceWorkout.season
+      || peer.templateId !== sourceWorkout.templateId || peer.week <= sourceWorkout.week) return;
     const matchingExercise = peer.exercises.find((item) => item.planId === exercise.planId);
     if (!matchingExercise) return;
     matchingExercise.name = exercise.name;
@@ -784,7 +844,8 @@ function applyWorkoutPlanEdit(sourceWorkout, allWorkouts, createMissingWeeks = f
   }
   sourceWorkout.planIsolated = true;
   allWorkouts.forEach((peer) => {
-    if (peer.templateId === sourceWorkout.templateId && peer.week > sourceWorkout.week) peer.planIsolated = true;
+    if (peer.season === sourceWorkout.season
+      && peer.templateId === sourceWorkout.templateId && peer.week > sourceWorkout.week) peer.planIsolated = true;
   });
   if (createMissingWeeks) sourceWorkout.templateEndWeek = sourceWorkout.week;
 }
@@ -803,7 +864,7 @@ function prepareWorkoutTemplates(allWorkouts) {
   const unassignedByTitle = new Map();
   allWorkouts.forEach((item) => {
     if (item.templateId) return;
-    const key = item.title.trim().toLocaleLowerCase();
+    const key = `${item.season}:${item.title.trim().toLocaleLowerCase()}`;
     if (!unassignedByTitle.has(key)) unassignedByTitle.set(key, []);
     unassignedByTitle.get(key).push(item);
   });
@@ -821,8 +882,9 @@ function prepareWorkoutTemplates(allWorkouts) {
 
   const templates = new Map();
   allWorkouts.forEach((item) => {
-    if (!templates.has(item.templateId)) templates.set(item.templateId, []);
-    templates.get(item.templateId).push(item);
+    const key = `${item.season}:${item.templateId}`;
+    if (!templates.has(key)) templates.set(key, []);
+    templates.get(key).push(item);
   });
   templates.forEach((members) => {
     const source = members.find((item) => item.week === 1)
@@ -844,7 +906,7 @@ function loadWorkouts() {
       stored = localStorage.getItem(LEGACY_STORAGE_KEY);
       migratedLegacyStorage = Boolean(stored);
     }
-    if (!stored) return { workouts: [], selectedWorkoutId: null, selectedWeek: 1 };
+    if (!stored) return { workouts: [], selectedWorkoutId: null, selectedWeek: 1, selectedSeason: 1 };
 
     const parsed = JSON.parse(stored);
     if (!parsed || typeof parsed !== "object") {
@@ -856,10 +918,12 @@ function loadWorkouts() {
         .filter((item) => item && typeof item === "object")
         .map(normalizeWorkout);
       let needsSave = migratedLegacyStorage
+        || !Number.isInteger(parsed.selectedSeason) || parsed.selectedSeason < 1
         || workouts.length !== parsed.workouts.length
         || parsed.workouts.some((item) => !item.templateId
           || !Object.prototype.hasOwnProperty.call(item, "timerElapsedMs")
           || !Object.prototype.hasOwnProperty.call(item, "timerStartedAt")
+          || !Number.isInteger(item.season) || item.season < 1
           || !Array.isArray(item.exercises)
           || item.exercises.some((exercise) => !exercise?.planId
             || !Array.isArray(exercise.sets)
@@ -870,25 +934,33 @@ function loadWorkouts() {
       needsSave ||= workouts.length !== previousCount;
       workouts.forEach((item) => {
         const shadow = workouts.find((source) => source.id === item.shadowWorkoutId);
-        if (item.shadowWorkoutId === item.id || !shadow || shadow.templateId !== item.templateId) {
+        if (item.shadowWorkoutId === item.id || !shadow || shadow.season !== item.season
+          || shadow.templateId !== item.templateId) {
           needsSave ||= item.shadowWorkoutId !== null;
           item.shadowWorkoutId = null;
         }
       });
-      const selectedWorkoutId = workouts.some((item) => item.id === parsed.selectedWorkoutId)
+      const selectedSeason = Number.isInteger(parsed.selectedSeason) && parsed.selectedSeason >= 1
+        ? parsed.selectedSeason
+        : workouts.find((item) => item.id === parsed.selectedWorkoutId)?.season ?? 1;
+      const selectedWorkoutId = workouts.some((item) =>
+        item.id === parsed.selectedWorkoutId && item.season === selectedSeason,
+      )
         ? parsed.selectedWorkoutId
-        : workouts[0]?.id ?? null;
+        : workouts.find((item) => item.season === selectedSeason)?.id ?? null;
       const selectedWeek = Number.isInteger(parsed.selectedWeek) && parsed.selectedWeek >= 1 && parsed.selectedWeek <= 12
         ? parsed.selectedWeek
         : workouts.find((item) => item.id === selectedWorkoutId)?.week ?? 1;
-      return { workouts, selectedWorkoutId, selectedWeek, needsSave };
+      needsSave ||= selectedWorkoutId !== parsed.selectedWorkoutId
+        || selectedWeek !== parsed.selectedWeek || selectedSeason !== parsed.selectedSeason;
+      return { workouts, selectedWorkoutId, selectedWeek, selectedSeason, needsSave };
     }
 
     if (Array.isArray(parsed.exercises)) {
       const migratedWorkout = normalizeWorkout({ ...parsed, title: parsed.title || "Workout" });
       const workouts = [migratedWorkout];
       prepareWorkoutTemplates(workouts);
-      return { workouts, selectedWorkoutId: migratedWorkout.id, selectedWeek: 1, needsSave: true };
+      return { workouts, selectedWorkoutId: migratedWorkout.id, selectedWeek: 1, selectedSeason: 1, needsSave: true };
     }
 
     throw new Error("The saved workout has an unexpected format.");
@@ -896,7 +968,7 @@ function loadWorkouts() {
     showNotice(error instanceof SyntaxError
       ? "Your saved workout couldn't be read. A fresh session has been started; the saved data was left unchanged."
       : "Workout storage is unavailable or unreadable. A fresh session has been started.");
-    return { workouts: [], selectedWorkoutId: null, selectedWeek: 1 };
+    return { workouts: [], selectedWorkoutId: null, selectedWeek: 1, selectedSeason: 1 };
   }
 }
 
@@ -904,6 +976,7 @@ let selectedProfile = null;
 let workouts = [];
 let selectedWorkoutId = null;
 let selectedWeek = 1;
+let selectedSeason = 1;
 let contextWorkoutId = null;
 
 function readPendingCompletions(profile) {
@@ -930,7 +1003,7 @@ function saveWorkout(completing = false) {
       pending[id] = workouts.find((item) => item.id === id) ?? null;
     });
     localStorage.setItem(`${storageKey}.pending-completions`, JSON.stringify(pending));
-    localStorage.setItem(storageKey, JSON.stringify({ workouts, selectedWorkoutId, selectedWeek }));
+    localStorage.setItem(storageKey, JSON.stringify({ workouts, selectedWorkoutId, selectedWeek, selectedSeason }));
     if (pendingStructuralUndo) {
       structuralUndoRecord = JSON.parse(JSON.stringify({
         ...pendingStructuralUndo, after: serializeWorkoutState(),
@@ -959,7 +1032,7 @@ function hasCloudConfig() {
 }
 
 function serializeWorkoutState() {
-  return { workouts, selectedWorkoutId, selectedWeek };
+  return { workouts, selectedWorkoutId, selectedWeek, selectedSeason };
 }
 
 let pendingStructuralUndo = null;
@@ -1030,9 +1103,13 @@ function restoreStructuralUndo(record, current) {
   restored.sort((a, b) => priorIds.indexOf(a.id) - priorIds.indexOf(b.id));
   const selectedId = restored.some((item) => item.id === current.selectedWorkoutId)
     ? current.selectedWorkoutId : record.before.selectedWorkoutId;
+  const selectedWorkout = restored.find((item) => item.id === selectedId);
+  const selectedSeason = selectedId === current.selectedWorkoutId
+    ? current.selectedSeason : record.before.selectedSeason ?? selectedWorkout?.season ?? 1;
   return {
     workouts: restored, selectedWorkoutId: selectedId,
     selectedWeek: selectedId === current.selectedWorkoutId ? current.selectedWeek : record.before.selectedWeek,
+    selectedSeason,
   };
 }
 
@@ -1138,7 +1215,9 @@ targetDialog.addEventListener("close", () => {
 });
 
 function getExerciseHistory(sourceWorkout, exercise, allWorkouts) {
-  return allWorkouts.filter((item) => item.templateId === sourceWorkout.templateId)
+  return allWorkouts.filter((item) =>
+    item.season === sourceWorkout.season && item.templateId === sourceWorkout.templateId,
+  )
     .map((item) => {
       const matching = findMatchingExercise(item, exercise);
       const fields = ["weight", "reps", "rpe", "llpReps", "myoReps"];
@@ -1209,6 +1288,9 @@ function parseProfileBackup(text, profile) {
     || state.selectedWeek < 1 || state.selectedWeek > 12 || Number.isNaN(Date.parse(backup.createdAt))) {
     throw new Error("The backup contains invalid profile data.");
   }
+  if (state.selectedSeason !== undefined && (!Number.isInteger(state.selectedSeason) || state.selectedSeason < 1)) {
+    throw new Error("The backup contains an invalid selected season.");
+  }
   const ids = new Set();
   const validId = (id) => {
     if (typeof id !== "string" || !/^[a-zA-Z0-9-]+$/.test(id)
@@ -1221,7 +1303,9 @@ function parseProfileBackup(text, profile) {
     validId(item?.id);
     if (typeof item.templateId !== "string" || typeof item.title !== "string"
       || !["planned", "in-progress", "completed"].includes(item.status)
-      || !Number.isInteger(item.week) || item.week < 1 || item.week > 12 || !Array.isArray(item.exercises)
+      || !Number.isInteger(item.week) || item.week < 1 || item.week > 12
+      || (item.season !== undefined && (!Number.isInteger(item.season) || item.season < 1))
+      || !Array.isArray(item.exercises)
       || (item.timerElapsedMs !== null && (!Number.isFinite(item.timerElapsedMs) || item.timerElapsedMs < 0))
       || (item.timerStartedAt !== null && (!Number.isFinite(item.timerStartedAt) || item.timerStartedAt < 0))) {
       throw new Error("The backup contains an invalid workout.");
@@ -1241,8 +1325,13 @@ function parseProfileBackup(text, profile) {
       }
     }
   }
-  if (state.selectedWorkoutId !== null && !state.workouts.some((item) => item.id === state.selectedWorkoutId)) {
+  const selectedWorkout = state.workouts.find((item) => item.id === state.selectedWorkoutId);
+  if (state.selectedWorkoutId !== null && !selectedWorkout) {
     throw new Error("The backup's selected workout is missing.");
+  }
+  if (selectedWorkout && state.selectedSeason !== undefined && selectedWorkout.season !== undefined
+    && selectedWorkout.season !== state.selectedSeason) {
+    throw new Error("The backup's selected workout doesn't match its selected season.");
   }
   return backup;
 }
@@ -1311,6 +1400,14 @@ restoreBackupDialog.addEventListener("close", () => {
   document.getElementById("restore-backup-button").focus({ preventScroll: true });
 });
 function restoreProfileState(state) {
+  const restoredWorkouts = state.workouts.map((item) => ({
+    ...item,
+    season: Number.isInteger(item.season) && item.season >= 1 ? item.season : 1,
+  }));
+  const restoredSeason = Number.isInteger(state.selectedSeason) && state.selectedSeason >= 1
+    ? state.selectedSeason
+    : restoredWorkouts.find((item) => item.id === state.selectedWorkoutId)?.season ?? 1;
+  state = { ...state, workouts: restoredWorkouts, selectedSeason: restoredSeason };
   const pending = Object.create(null);
   workouts.forEach((item) => { pending[item.id] = null; });
   state.workouts.forEach((item) => { pending[item.id] = item; });
@@ -1327,7 +1424,8 @@ function restoreProfileState(state) {
   workouts = state.workouts;
   selectedWorkoutId = state.selectedWorkoutId;
   selectedWeek = state.selectedWeek;
-  workout = workouts.find((item) => item.id === selectedWorkoutId) ?? null;
+  selectedSeason = state.selectedSeason;
+  workout = workouts.find((item) => item.id === selectedWorkoutId && item.season === selectedSeason) ?? null;
   pendingCloudState = null;
   pendingCloudBaseState = null;
   if (cloudSaveTimer) window.clearTimeout(cloudSaveTimer);
@@ -1493,7 +1591,8 @@ function applyCloudState(state) {
       const refreshedWorkout = workouts.find((item) => item.id === id);
       const previousWorkout = previousWorkouts.find((item) => item.id === id);
       const source = workouts.find((item) => item.id === previousWorkout?.shadowWorkoutId);
-      if (!refreshedWorkout || !source || source.templateId !== refreshedWorkout.templateId
+      if (!refreshedWorkout || !source || source.season !== refreshedWorkout.season
+        || source.templateId !== refreshedWorkout.templateId
         || (refreshedWorkout.status === "completed" && previousWorkout?.status !== "completed")) {
         activeShadowWorkouts.delete(id);
       } else {
@@ -1502,6 +1601,7 @@ function applyCloudState(state) {
     }
     selectedWorkoutId = profileState.selectedWorkoutId;
     selectedWeek = profileState.selectedWeek;
+    selectedSeason = profileState.selectedSeason;
     workout = workouts.find((item) => item.id === selectedWorkoutId) ?? null;
     render();
     storageModeLabel.textContent = "";
@@ -1538,6 +1638,7 @@ async function refreshWorkoutData() {
   const snapshot = stableSerialize(serializeWorkoutState());
   const currentWorkoutId = selectedWorkoutId;
   const currentWeek = selectedWeek;
+  const currentSeason = selectedSeason;
   refreshWorkoutButton.disabled = true;
   showRefreshFeedback("Refreshing...");
   refreshWorkoutButton.setAttribute("aria-busy", "true");
@@ -1576,6 +1677,7 @@ async function refreshWorkoutData() {
     const applied = applyCloudState({
       ...state,
       selectedWeek: currentWeek,
+      selectedSeason: currentSeason,
       selectedWorkoutId: state.workouts.some((item) => item.id === currentWorkoutId)
         ? currentWorkoutId : state.selectedWorkoutId,
     });
@@ -1811,6 +1913,7 @@ async function activateProfile(profile) {
         workouts: profileState.workouts,
         selectedWorkoutId: profileState.selectedWorkoutId,
         selectedWeek: profileState.selectedWeek,
+        selectedSeason: profileState.selectedSeason,
       };
       const hasLocalData = profileState.workouts.length > 0;
       if (cloudProfile?.state) {
@@ -1845,6 +1948,7 @@ async function activateProfile(profile) {
   }
   selectedWorkoutId = profileState.selectedWorkoutId;
   selectedWeek = profileState.selectedWeek;
+  selectedSeason = profileState.selectedSeason;
   workout = workouts.find((item) => item.id === selectedWorkoutId) ?? null;
   activeProfileName.textContent = profile === "sean" ? "Sean" : "Kick";
   storageModeLabel.textContent = cloudEnabled ? "" : "Saved for";
@@ -1890,6 +1994,7 @@ function returnToProfilePicker() {
   workouts = [];
   selectedWorkoutId = null;
   selectedWeek = 1;
+  selectedSeason = 1;
   workout = null;
   resetBailMeter();
   appShell.hidden = true;
@@ -2162,7 +2267,8 @@ function getSetProgress(exercise, set) {
   if (!sourceWorkout) return null;
   const previousWorkout = sourceWorkout.shadowWorkoutId
     ? workouts.find((item) => item.id === sourceWorkout.shadowWorkoutId)
-    : workouts.find((item) => item.templateId === sourceWorkout.templateId && item.week === sourceWorkout.week - 1);
+    : workouts.find((item) => item.season === sourceWorkout.season
+      && item.templateId === sourceWorkout.templateId && item.week === sourceWorkout.week - 1);
   if (!previousWorkout || previousWorkout.id === sourceWorkout.id
     || previousWorkout.templateId !== sourceWorkout.templateId) return null;
   const sourceExercise = findMatchingExercise(sourceWorkout, exercise);
@@ -2189,6 +2295,7 @@ function updateSetProgress(cell, exercise, set, setNumber) {
 
 function getShadowSources(week = null) {
   return workouts.filter((item) => item.id !== workout?.id
+    && item.season === workout?.season
     && item.templateId === workout?.templateId
     && item.week !== workout?.week
     && (week === null || item.week === week));
@@ -2217,7 +2324,7 @@ function renderShadowWeekOptions() {
 
 function renderWorkoutChoices() {
   workoutList.replaceChildren();
-  const weekWorkouts = workouts.filter((item) => item.week === selectedWeek);
+  const weekWorkouts = workouts.filter((item) => item.season === selectedSeason && item.week === selectedWeek);
   if (weekWorkouts.length === 0) {
     workoutList.append(createElement("span", "week-empty", "No workout days planned for this week yet."));
     return;
@@ -2278,6 +2385,64 @@ function renderWeekOptions() {
     option.selected = week === selectedWeek;
     weekSelect.append(option);
   }
+}
+
+function renderSeasonOptions() {
+  const seasons = getSeasonNumbers(workouts);
+  if (!seasons.includes(selectedSeason)) seasons.push(selectedSeason);
+  seasons.sort((a, b) => a - b);
+  seasonSelect.replaceChildren();
+  seasons.forEach((season) => {
+    const option = document.createElement("option");
+    option.value = String(season);
+    option.textContent = `Season ${season}`;
+    option.selected = season === selectedSeason;
+    seasonSelect.append(option);
+  });
+  const createOption = document.createElement("option");
+  createOption.value = "new";
+  createOption.textContent = `+ New season (${Math.max(...seasons) + 1})`;
+  createOption.disabled = !workouts.some((item) => item.season === Math.max(...seasons));
+  seasonSelect.append(createOption);
+  seasonSelect.value = String(selectedSeason);
+}
+
+function selectSeason(season) {
+  selectedSeason = season;
+  selectedWeek = 1;
+  workout = workouts.find((item) => item.season === season && item.week === selectedWeek) ?? null;
+  selectedWorkoutId = workout?.id ?? null;
+  render();
+  saveWorkout();
+  document.getElementById("announcements").textContent = `Season ${season} selected.`;
+}
+
+function createNextSeason() {
+  const seasons = getSeasonNumbers(workouts);
+  const sourceSeason = Math.max(...seasons);
+  const nextSeason = sourceSeason + 1;
+  const sourceWorkouts = workouts.filter((item) => item.season === sourceSeason);
+  if (sourceWorkouts.length === 0) {
+    showNotice(`Season ${sourceSeason} has no workout plan to copy.`);
+    renderSeasonOptions();
+    return;
+  }
+  const newWorkouts = createSeasonWorkouts(sourceWorkouts, nextSeason);
+  if (newWorkouts.length === 0) {
+    showNotice("A new season couldn't be created because the current season has no workout days.");
+    renderSeasonOptions();
+    return;
+  }
+  beginStructuralUndo(`Create Season ${nextSeason}`);
+  workouts.push(...newWorkouts);
+  selectedSeason = nextSeason;
+  workout = newWorkouts.find((item) => item.week === 1) ?? newWorkouts[0];
+  selectedWeek = workout.week;
+  selectedWorkoutId = workout.id;
+  render();
+  saveWorkout();
+  document.getElementById("announcements").textContent =
+    `Season ${nextSeason} created with a clean copy of Season ${sourceSeason}'s 12-week plan.`;
 }
 
 function renderSetRow(exercise, set, index) {
@@ -2518,6 +2683,7 @@ function render() {
   renderBailMeter();
   workoutPlanner.hidden = workout?.status === "in-progress";
   renderWeekOptions();
+  renderSeasonOptions();
   renderWorkoutChoices();
   workoutTitle.value = workout?.title ?? "";
   workoutTitle.disabled = !workout;
@@ -2559,6 +2725,8 @@ function render() {
 function selectWorkout(id) {
   selectedWorkoutId = id;
   workout = workouts.find((item) => item.id === selectedWorkoutId) ?? null;
+  selectedSeason = workout?.season ?? selectedSeason;
+  selectedWeek = workout?.week ?? selectedWeek;
   render();
   saveWorkout();
 }
@@ -2566,11 +2734,20 @@ function selectWorkout(id) {
 weekSelect.addEventListener("change", () => {
   selectedWeek = Number(weekSelect.value);
   if (workout?.week !== selectedWeek) {
-    workout = workouts.find((item) => item.week === selectedWeek) ?? null;
+    workout = workouts.find((item) => item.season === selectedSeason && item.week === selectedWeek) ?? null;
     selectedWorkoutId = workout?.id ?? null;
   }
   render();
   saveWorkout();
+});
+
+seasonSelect.addEventListener("change", () => {
+  if (seasonSelect.value === "new") {
+    createNextSeason();
+    return;
+  }
+  const season = Number(seasonSelect.value);
+  if (Number.isInteger(season) && getSeasonNumbers(workouts).includes(season)) selectSeason(season);
 });
 
 function findNextWorkoutInput(currentInput = null) {
@@ -2692,15 +2869,18 @@ function reorderWorkoutDays(orderedIds) {
   if (!first) return false;
   const keyOf = (item) => item.templateId ?? item.id;
   const order = orderedIds.map((id) => workouts.find((item) => item.id === id)).filter(Boolean).map(keyOf);
-  const current = workouts.filter((item) => item.week === first.week && order.includes(keyOf(item))).map(keyOf);
+  const current = workouts.filter((item) => item.season === first.season
+    && item.week === first.week && order.includes(keyOf(item))).map(keyOf);
   if (current.join("|") === order.join("|")) return false;
   beginStructuralUndo(`Reorder workout days, Week ${first.week}${mirroringEnabled ? " onward" : " only"}`);
   const weeks = mirroringEnabled
-    ? [...new Set(workouts.filter((item) => item.week >= first.week).map((item) => item.week))]
+    ? [...new Set(workouts.filter((item) => item.season === first.season && item.week >= first.week).map((item) => item.week))]
     : [first.week];
   weeks.forEach((week) => {
     const slots = [];
-    workouts.forEach((item, index) => { if (item.week === week && order.includes(keyOf(item))) slots.push(index); });
+    workouts.forEach((item, index) => {
+      if (item.season === first.season && item.week === week && order.includes(keyOf(item))) slots.push(index);
+    });
     const sorted = slots.map((index) => workouts[index]).sort((a, b) => order.indexOf(keyOf(a)) - order.indexOf(keyOf(b)));
     slots.forEach((index, position) => { workouts[index] = sorted[position]; });
   });
@@ -2823,14 +3003,16 @@ function confirmDeleteWorkoutDay() {
   const deletedTemplateId = deletedWorkout.templateId;
   const deletedWorkoutIds = new Set(
     !mirroringEnabled ? [deletedWorkout.id] : deletesAllWeeks && deletedTemplateId
-      ? workouts.filter((item) => item.templateId === deletedTemplateId).map((item) => item.id)
+      ? workouts.filter((item) => item.season === deletedWorkout.season
+        && item.templateId === deletedTemplateId).map((item) => item.id)
       : workouts.filter((item) =>
-        item.templateId === deletedTemplateId && item.week >= deletedWorkout.week,
+        item.season === deletedWorkout.season
+          && item.templateId === deletedTemplateId && item.week >= deletedWorkout.week,
       ).map((item) => item.id),
   );
   workouts = workouts.filter((item) => !deletedWorkoutIds.has(item.id));
   workouts.forEach((item) => {
-    if (item.templateId !== deletedTemplateId) return;
+    if (item.season !== deletedWorkout.season || item.templateId !== deletedTemplateId) return;
     if (mirroringEnabled) item.templateEndWeek = deletedWorkout.week - 1;
     else item.excludedWeeks = [...new Set([...(item.excludedWeeks ?? []), deletedWorkout.week])];
   });
@@ -2838,7 +3020,7 @@ function confirmDeleteWorkoutDay() {
     if (deletedWorkoutIds.has(item.shadowWorkoutId)) item.shadowWorkoutId = null;
   });
   if (deletedWorkoutIds.has(selectedWorkoutId)) {
-    workout = workouts.find((item) => item.week === selectedWeek) ?? null;
+    workout = workouts.find((item) => item.season === selectedSeason && item.week === selectedWeek) ?? null;
     selectedWorkoutId = workout?.id ?? null;
   }
   contextWorkoutId = null;

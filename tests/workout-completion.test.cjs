@@ -195,6 +195,8 @@ test("equipment setup survives normalization, mirroring, isolated edits and undo
   assert.deepEqual(weeks[2].exercises[0].restTimer, { setId: "active-set", startedAt: 12345 });
   assert.equal(context.normalizeWorkout({ exercises: [{ setup: 5 }] }).exercises[0].setup, "");
   assert.equal(context.normalizeWorkout({ exercises: [{ setup: "x".repeat(400) }] }).exercises[0].setup.length, 300);
+  assert.equal(context.normalizeWorkout({}).season, 1);
+  assert.equal(context.normalizeWorkout({ season: 2 }).season, 2);
   const newWeeks = [make(1)];
   context.createWorkout = (title, templateId, templateStartWeek) => ({
     id: `created-${++id}`, title, templateId, templateStartWeek, exercises: [],
@@ -204,6 +206,165 @@ test("equipment setup survives normalization, mirroring, isolated edits and undo
   assert.equal(newWeeks[11].exercises[0].setup, "Seat 4");
   assert.equal(newWeeks[11].exercises[0].restTimer, null);
 });
+
+test("creating a season copies the latest 12-week plan with fresh IDs and blank workout logs", () => {
+  let id = 0;
+  const sourceWorkouts = Array.from({ length: 60 }, (_, index) => {
+    const week = Math.floor(index / 5) + 1;
+    const day = index % 5;
+    return {
+      id: `source-workout-${index}`, season: 1, templateId: `source-template-${day}`,
+      templateStartWeek: 1, week, title: `Day ${day}`, status: "completed",
+      timerElapsedMs: 120000, timerStartedAt: null, shadowWorkoutId: `shadow-${index}`,
+      sessionNotes: ["Tough", "Strong"], exercises: [{
+        id: `source-exercise-${index}`, planId: `source-exercise-plan-${day}`,
+        name: `Exercise ${day}`, bailed: true, restTimer: { setId: `source-set-${index}`, startedAt: 123 },
+        bailSnapshot: [{ id: "snapshot" }], sets: [{
+          id: `source-set-${index}`, planId: `source-set-plan-${day}`,
+          weight: "80", reps: "8", rpe: "9", llp: true, llpReps: "2",
+          myo: true, myoReps: "3", myoNotes: ["5"], myoNotesConfirmed: true,
+        }],
+      }],
+    };
+  });
+  let saved = 0;
+  const context = loadFunctions({
+    workouts: sourceWorkouts, selectedSeason: 1, selectedWeek: 12,
+    selectedWorkoutId: sourceWorkouts[59].id, workout: sourceWorkouts[59],
+    makeId: () => `generated-${++id}`,
+    beginStructuralUndo() {}, render() {}, saveWorkout() { saved++; },
+    document: { getElementById: () => ({}) },
+    showNotice(message) { throw new Error(message); },
+  }, ["getSeasonNumbers", "createSeasonWorkouts", "createNextSeason"]);
+
+  context.createNextSeason();
+
+  const created = context.workouts.filter((item) => item.season === 2);
+  assert.equal(created.length, 60);
+  assert.deepEqual([...new Set(created.map((item) => item.week))], Array.from({ length: 12 }, (_, i) => i + 1));
+  assert.equal(new Set(created.map((item) => item.id)).size, 60);
+  assert.equal(new Set(created.map((item) => item.templateId)).size, 5);
+  for (const item of created) {
+    const source = sourceWorkouts.find((original) => original.week === item.week && original.title === item.title);
+    assert.ok(source);
+    assert.notEqual(item.id, source.id);
+    assert.notEqual(item.templateId, source.templateId);
+    assert.equal(item.status, "planned");
+    assert.equal(item.timerElapsedMs, 0);
+    assert.equal(item.timerStartedAt, null);
+    assert.equal(item.shadowWorkoutId, null);
+    assert.deepEqual(Array.from(item.sessionNotes), ["", ""]);
+    assert.equal(item.exercises[0].bailed, false);
+    assert.equal(item.exercises[0].restTimer, null);
+    assert.equal(item.exercises[0].bailSnapshot, null);
+    assert.notEqual(item.exercises[0].planId, source.exercises[0].planId);
+    assert.notEqual(item.exercises[0].sets[0].id, source.exercises[0].sets[0].id);
+    assert.notEqual(item.exercises[0].sets[0].planId, source.exercises[0].sets[0].planId);
+    assert.deepEqual({
+      weight: item.exercises[0].sets[0].weight, reps: item.exercises[0].sets[0].reps,
+      rpe: item.exercises[0].sets[0].rpe, llp: item.exercises[0].sets[0].llp,
+      llpReps: item.exercises[0].sets[0].llpReps, myo: item.exercises[0].sets[0].myo,
+      myoReps: item.exercises[0].sets[0].myoReps,
+      myoNotes: Array.from(item.exercises[0].sets[0].myoNotes),
+      myoNotesConfirmed: item.exercises[0].sets[0].myoNotesConfirmed,
+    }, {
+      weight: "", reps: "", rpe: "", llp: false, llpReps: "",
+      myo: false, myoReps: "", myoNotes: [], myoNotesConfirmed: false,
+    });
+  }
+  assert.equal(context.selectedSeason, 2);
+  assert.equal(context.selectedWeek, 1);
+  assert.equal(context.workout.week, 1);
+  assert.equal(context.selectedWorkoutId, context.workout.id);
+  assert.equal(saved, 1);
+});
+
+test("workout template edits and legacy template grouping stay within their season", () => {
+  let id = 0;
+  const context = loadFunctions({
+    makeId: () => `generated-${++id}`, mirroringEnabled: true,
+    createWorkout: (title, templateId, templateStartWeek, season) => ({
+      id: `created-${++id}`, title, templateId, templateStartWeek, season, exercises: [],
+    }),
+  }, ["syncWorkoutPlan", "prepareWorkoutTemplates"]);
+  const seasonOne = {
+    id: "one", season: 1, week: 2, templateId: "shared", templateStartWeek: 1,
+    title: "Upper", exercises: [{ id: "one-exercise", planId: "old", name: "Old", sets: [] }],
+  };
+  const seasonTwoSource = {
+    id: "two-source", season: 2, week: 1, templateId: "shared", templateStartWeek: 1,
+    title: "Upper", exercises: [{ id: "two-exercise", planId: "new", name: "New", sets: [] }],
+  };
+  const seasonTwoPeer = {
+    id: "two-peer", season: 2, week: 2, templateId: "shared", templateStartWeek: 1,
+    title: "Upper", exercises: [{ id: "two-peer-exercise", planId: "new", name: "Old", sets: [] }],
+  };
+  context.syncWorkoutPlan(seasonTwoSource, [seasonOne, seasonTwoSource, seasonTwoPeer], false);
+  assert.equal(seasonOne.exercises[0].name, "Old");
+  assert.equal(seasonTwoPeer.exercises[0].name, "New");
+
+  const legacy = [1, 2].map((season) => ({
+    id: `legacy-${season}`, season, week: 1, title: "Upper",
+    templateEndWeek: 1, exercises: [],
+  }));
+  context.prepareWorkoutTemplates(legacy);
+  assert.notEqual(legacy[0].templateId, legacy[1].templateId);
+});
+
+test("saved profiles migrate old workouts to Season 1 and retain the selected season", () => {
+  const legacyState = {
+    selectedWorkoutId: "legacy", selectedWeek: 1,
+    workouts: [{
+      id: "legacy", templateId: "legacy-template", templateStartWeek: 1,
+      templateEndWeek: 1, title: "Upper", week: 1, status: "planned",
+      exercises: [],
+    }],
+  };
+  const loadWithState = (state) => loadFunctions({
+    selectedProfile: "sean", selectedWeek: 1, selectedSeason: 1,
+    storageKey: "profile.sean", localStorage: { getItem: () => JSON.stringify(state) },
+    makeId: () => "generated", showNotice(message) { throw new Error(message); },
+  }, ["createWorkout", "normalizeWorkout", "syncWorkoutPlan", "prepareWorkoutTemplates", "loadWorkouts"])
+    .loadWorkouts();
+
+  const migrated = loadWithState(legacyState);
+  assert.equal(migrated.selectedSeason, 1);
+  assert.equal(migrated.workouts[0].season, 1);
+  assert.equal(migrated.needsSave, true);
+
+  const seasonTwo = loadWithState({
+    ...legacyState, selectedSeason: 2,
+    selectedWorkoutId: "season-two",
+    workouts: [
+      { ...legacyState.workouts[0], season: 1 },
+      { ...legacyState.workouts[0], id: "season-two", season: 2 },
+    ],
+  });
+  assert.equal(seasonTwo.selectedSeason, 2);
+  assert.equal(seasonTwo.selectedWorkoutId, "season-two");
+  assert.ok(seasonTwo.workouts.every((item) => item.season === 1 || item.season === 2));
+});
+
+test("saving a workout persists the selected season for later sessions", () => {
+  const storage = new Map();
+  const context = loadFunctions({
+    selectedProfile: "sean", storageKey: "profile.sean", PROFILE_STORAGE_PREFIX: "profile.",
+    workouts: [{ id: "season-two-week-3", season: 2 }],
+    selectedWorkoutId: "season-two-week-3", selectedWeek: 3, selectedSeason: 2,
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+    },
+    cloudEnabled: false, pendingStructuralUndo: null,
+    setNoticeHidden() {}, updateUndoButton() {}, showNotice(message) { throw new Error(message); },
+  }, ["readPendingCompletions", "serializeWorkoutState", "saveWorkout"]);
+
+  context.saveWorkout();
+
+  assert.equal(JSON.parse(storage.get("profile.sean")).selectedSeason, 2);
+  assert.equal(context.serializeWorkoutState().selectedSeason, 2);
+});
+
 test("exercise history includes logged days and blank Week 1 sets without changing state", () => {
   const exercise = { planId: "bench", name: "Bench", sets: [] };
   const make = (week, sets, overrides = {}) => ({
@@ -834,7 +995,7 @@ test("finish persists a retry record; reopening merges it without losing other c
   const context = loadFunctions({
     PROFILE_STORAGE_PREFIX: "profile.",
     selectedProfile: "sean", storageKey: "profile.sean", workouts: [finished],
-    workout: finished, selectedWorkoutId: "a", selectedWeek: 1,
+    workout: finished, selectedWorkoutId: "a", selectedWeek: 1, selectedSeason: 1,
     activeShadowWorkouts: new Set(["a"]),
     cloudEnabled: true, supabaseClient: {}, cloudSaveTimer: null,
     pendingStructuralUndo: null, updateUndoButton() {},
@@ -872,7 +1033,7 @@ test("cloud save acknowledges only the exact pending snapshot, preserving edits 
   let resolveWrite;
   const context = loadFunctions({
     PROFILE_STORAGE_PREFIX: "profile.", selectedProfile: "sean",
-    workouts: [workout], selectedWorkoutId: "a", selectedWeek: 1,
+    workouts: [workout], selectedWorkoutId: "a", selectedWeek: 1, selectedSeason: 1,
     cloudSaveInFlight: false, cloudSaveQueued: false, pendingCloudState: null,
     cloudEnabled: true, supabaseClient: {}, storageModeLabel: {},
     localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
@@ -1023,8 +1184,8 @@ test("template end week prevents deleted future workout days from returning", ()
 
 test("backup round-trip preserves all profile values and rejects wrong users and malformed files", () => {
   const context = loadFunctions({}, ["createProfileBackup", "parseProfileBackup"]);
-  const state = { selectedWorkoutId: "workout-1", selectedWeek: 6, workouts: [{
-    id: "workout-1", templateId: "upper", title: "Upper", week: 6,
+  const state = { selectedWorkoutId: "workout-1", selectedWeek: 6, selectedSeason: 2, workouts: [{
+    id: "workout-1", season: 2, templateId: "upper", title: "Upper", week: 6,
     status: "completed", timerElapsedMs: 123000, timerStartedAt: null,
     templateEndWeek: 12, sessionNotes: ["Good session", ""], exercises: [{
       id: "exercise-1", planId: "bench", name: "Bench", sets: [{
@@ -1041,6 +1202,9 @@ test("backup round-trip preserves all profile values and rejects wrong users and
   assert.equal(backup.state.workouts[0].title, "Upper");
   assert.throws(() => context.parseProfileBackup(text, "kick"), /different user/);
   assert.throws(() => context.parseProfileBackup("{}", "sean"), /backup file/);
+  backup.state.selectedSeason = 3;
+  assert.throws(() => context.parseProfileBackup(JSON.stringify(backup), "sean"), /doesn't match its selected season/);
+  backup.state.selectedSeason = 2;
   backup.state.workouts[0].exercises[0].sets[0].myoNotes = "invalid";
   assert.throws(() => context.parseProfileBackup(JSON.stringify(backup), "sean"), /invalid set/);
   assert.deepEqual(JSON.parse(JSON.stringify(context.parseProfileBackup(JSON.stringify(
@@ -1058,11 +1222,11 @@ test("refresh reloads cloud data, retains selection, and does not replace concur
     setAttribute: (key, value) => { attributes[key] = value; },
     removeAttribute: (key) => { delete attributes[key]; },
   };
-  const state = { workouts: [{ id: "a", exercises: [] }], selectedWorkoutId: "a", selectedWeek: 6 };
+  const state = { workouts: [{ id: "a", season: 2, exercises: [] }], selectedWorkoutId: "a", selectedWeek: 6, selectedSeason: 2 };
   const notices = [];
   const feedback = {};
   const context = loadFunctions({
-    selectedProfile: "sean", selectedWorkoutId: "a", selectedWeek: 6,
+    selectedProfile: "sean", selectedWorkoutId: "a", selectedWeek: 6, selectedSeason: 2,
     cloudEnabled: true, cloudSignedIn: true,
     cloudSaveTimer: null, cloudSaveInFlight: false, cloudSaveQueued: false,
     pendingCloudState: null, workouts: state.workouts,
@@ -1084,6 +1248,7 @@ test("refresh reloads cloud data, retains selection, and does not replace concur
   resolveRead({ data: { state: { ...state, selectedWeek: 1 } } });
   await refreshing;
   assert.equal(applied.selectedWeek, 6);
+  assert.equal(applied.selectedSeason, 2);
   assert.equal(feedback.textContent, "Refreshed");
   assert.equal(applied.selectedWorkoutId, "a");
   applied = null;
@@ -1173,6 +1338,7 @@ test("structural undo is recorded separately and non-structural saves keep the p
     pendingStructuralUndo: { label: "Delete set", before: { workouts: [{ id: "old" }] } },
     selectedProfile: "sean", storageKey: "profile.sean", PROFILE_STORAGE_PREFIX: "profile.",
     workouts: [], workout: null, selectedWorkoutId: null, selectedWeek: 1,
+    selectedSeason: 1,
     cloudEnabled: false,
     localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     setNoticeHidden() {}, updateUndoButton() {}, showNotice(message) { throw new Error(message); },
