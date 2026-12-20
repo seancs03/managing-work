@@ -365,7 +365,7 @@ test("season selector only offers Seasons 1 and 2 at a compact width", () => {
   assert.doesNotMatch(styles, /\.week-heading h2\s*\{[^}]*flex-basis:\s*100%/s);
 });
 
-test("BAIL meter starts fresh per profile season and keeps prior seasons' counts separate", () => {
+test("BAIL meter follows the active season for both profiles and restores prior season totals", () => {
   const bailMeterValues = { sean: 0, kick: 0 };
   const bailMeterAvailable = { sean: false, kick: false };
   const bailMeterSeasons = { sean: 1, kick: 1 };
@@ -403,6 +403,11 @@ test("BAIL meter starts fresh per profile season and keeps prior seasons' counts
   assert.equal(bailMeterValues.kick, 41);
   assert.equal(bailMeterSeasons.kick, 1);
   assert.equal(bailMeterCounts.kick.textContent, "41");
+
+  context.selectedSeason = 2;
+  context.renderBailMeter();
+  assert.equal(bailMeterValues.sean, 0);
+  assert.equal(bailMeterValues.kick, 0);
 });
 
 test("saving a workout persists the selected season for later sessions", () => {
