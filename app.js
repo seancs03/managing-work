@@ -1254,6 +1254,19 @@ function findExerciseSubstitutions(sourceWorkout, exercise) {
   };
 }
 
+function findExerciseNote(sourceWorkout, exercise) {
+  const week = Number(sourceWorkout?.week);
+  if (sourceWorkout?.season !== 2 || !Number.isInteger(week) || week < 1 || week > 12) return null;
+  const title = sourceWorkout.title?.trim().toLowerCase().replace(/\s+day$/, "");
+  const day = title === "leg" ? "legs" : title;
+  const order = sourceWorkout.exercises?.indexOf(exercise) ?? -1;
+  if (order < 0) return null;
+  const block = week <= 5 ? "foundation" : "ramping";
+  const entry = globalThis.WORKOUT_NOTES?.blocks?.[block]?.[day]?.[order];
+  if (!Array.isArray(entry) || entry[0]?.toLowerCase() !== exercise.name?.trim().toLowerCase()) return null;
+  return entry[1] || null;
+}
+
 const targetDialog = document.getElementById("target-dialog");
 let targetReturnFocus = null;
 function openTargetDialog(sourceWorkout, exercise, trigger) {
@@ -2678,7 +2691,15 @@ function renderExerciseCard(exercise, index) {
   substitutionsButton.setAttribute("aria-label", `View substitutions for ${exercise.name || "exercise"}`);
   substitutionsButton.setAttribute("aria-haspopup", "dialog");
   substitutionsButton.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 8h17l-4-4m4 4-4 4M21 16H4l4 4m-4-4 4-4"/></svg>';
-  footerActions.append(substitutionsButton, infoButton);
+  const notesButton = createElement("button", "exercise-info-button exercise-notes-button");
+  notesButton.type = "button";
+  notesButton.dataset.action = "exercise-notes";
+  notesButton.dataset.exerciseId = exercise.id;
+  notesButton.title = "Prescribed exercise notes";
+  notesButton.setAttribute("aria-label", `View prescribed notes for ${exercise.name || "exercise"}`);
+  notesButton.setAttribute("aria-haspopup", "dialog");
+  notesButton.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 3.5h11l3 3V17"/><path d="M16 3.5v4h4"/><path d="M5 3.5v17h9"/><path d="M8 9h7M8 12h6"/><path d="m15.4 18.6 4.8-4.8a1.4 1.4 0 0 1 2 2l-4.8 4.8-2.6.6z"/></svg>';
+  footerActions.append(notesButton, substitutionsButton, infoButton);
   footer.append(footerActions);
   card.append(header, tableWrap, footer);
   card.querySelectorAll("input[data-llp]").forEach((llpCheckbox) => {
@@ -3412,9 +3433,11 @@ exerciseList.addEventListener("input", (event) => {
 const exerciseEditDialog = document.getElementById("exercise-edit-dialog");
 const exerciseInfoDialog = document.getElementById("exercise-info-dialog");
 const exerciseSubstitutionsDialog = document.getElementById("exercise-substitutions-dialog");
+const exerciseNotesDialog = document.getElementById("exercise-notes-dialog");
 let exerciseEditContext = null;
 let exerciseInfoReturnFocus = null;
 let exerciseSubstitutionsReturnFocus = null;
+let exerciseNotesReturnFocus = null;
 
 function openExerciseEditor(exercise, trigger) {
   exerciseEditContext = { workoutId: workout.id, exerciseId: exercise.id, trigger };
@@ -3499,6 +3522,23 @@ exerciseSubstitutionsDialog.addEventListener("close", () => {
     exerciseSubstitutionsReturnFocus.focus({ preventScroll: true });
   }
   exerciseSubstitutionsReturnFocus = null;
+});
+
+function openExerciseNotesDialog(sourceWorkout, exercise, trigger) {
+  const note = findExerciseNote(sourceWorkout, exercise);
+  exerciseNotesReturnFocus = trigger;
+  document.getElementById("exercise-notes-content").textContent = note
+    || "No prescribed notes are listed for this exercise.";
+  exerciseNotesDialog.showModal();
+  document.getElementById("close-exercise-notes").focus({ preventScroll: true });
+}
+
+document.getElementById("close-exercise-notes").addEventListener("click", () => {
+  exerciseNotesDialog.close();
+});
+exerciseNotesDialog.addEventListener("close", () => {
+  if (exerciseNotesReturnFocus?.isConnected) exerciseNotesReturnFocus.focus({ preventScroll: true });
+  exerciseNotesReturnFocus = null;
 });
 
 function clearSetTechnique(set, field) {
@@ -3632,6 +3672,10 @@ exerciseList.addEventListener("click", (event) => {
   }
   if (button.dataset.action === "exercise-substitutions") {
     openExerciseSubstitutionsDialog(workout, exercise, button);
+    return;
+  }
+  if (button.dataset.action === "exercise-notes") {
+    openExerciseNotesDialog(workout, exercise, button);
     return;
   }
   if (button.dataset.action === "myo-notes") {

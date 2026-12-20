@@ -6,12 +6,13 @@
     <meta name="theme-color" content="#000000">
     <meta name="description" content="A simple, private workout log for tracking every set.">
     <title>SPIJKER TRACK — workout log</title>
-    <link rel="stylesheet" href="styles.css?v=f2e9a87b">
+    <link rel="stylesheet" href="styles.css?v=exercise-notes-20261220">
     <script src="cloud-config.js" defer></script>
-    <script src="workout-targets.js?v=f2e9a87b" defer></script>
-    <script src="workout-season-2.js?v=f2e9a87b" defer></script>
+    <script src="workout-targets.js?v=exercise-notes-20261220" defer></script>
+    <script src="workout-season-2.js?v=exercise-notes-20261220" defer></script>
     <script src="workout-substitutions.js?v=clean-substitutions-popup-20261220" defer></script>
-    <script src="app.js?v=f2e9a87b" defer></script>
+    <script src="workout-notes.js?v=exercise-notes-20261220" defer></script>
+    <script src="app.js?v=exercise-notes-20261220" defer></script>
   </head>
   <body class="intensity-theme">
     <main id="welcome-screen" class="welcome-screen" aria-labelledby="welcome-title">
@@ -280,6 +281,15 @@
           <ol id="exercise-substitutions-list" class="exercise-substitutions-list"></ol>
           <div class="shadow-dialog-actions">
             <button id="close-exercise-substitutions" class="start-over-button" type="button">Close</button>
+          </div>
+        </div>
+      </dialog>
+      <dialog id="exercise-notes-dialog" class="shadow-dialog" aria-labelledby="exercise-notes-title">
+        <div class="shadow-form">
+          <h2 id="exercise-notes-title">Notes</h2>
+          <p id="exercise-notes-content" class="exercise-note-content"></p>
+          <div class="shadow-dialog-actions">
+            <button id="close-exercise-notes" class="start-over-button" type="button">Close</button>
           </div>
         </div>
       </dialog>
