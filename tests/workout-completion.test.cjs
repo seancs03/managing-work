@@ -383,7 +383,6 @@ test("BAIL meter follows the active season for both profiles and restores prior 
       { season: 2, exercises: Array.from({ length: countTwo }, () => ({ bailed: true })) },
     ],
   });
-  let renders = 0;
   const context = loadFunctions({
     selectedSeason: 2, bailMeterValues, bailMeterAvailable, bailMeterSeasons, bailMeterStates,
     bailMeterCounts, bailMeterBars, bailMeterSection,
