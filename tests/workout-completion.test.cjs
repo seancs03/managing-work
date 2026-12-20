@@ -357,7 +357,10 @@ test("season selector only offers Seasons 1 and 2 at a compact width", () => {
   context.renderSeasonOptions();
   assert.deepEqual(seasonSelect.options.map((option) => option.textContent), ["Season 1", "Season 2"]);
   assert.equal(seasonSelect.value, "2");
-  assert.match(fs.readFileSync("styles.css", "utf8"), /\.season-select\s*\{[^}]*width:\s*90px/s);
+  const styles = fs.readFileSync("styles.css", "utf8");
+  assert.match(styles, /\.season-select\s*\{[^}]*width:\s*96px/s);
+  assert.match(styles, /@media \(max-width: 480px\)\s*\{\s*\.week-heading\s*\{[^}]*flex-wrap:\s*nowrap/s);
+  assert.doesNotMatch(styles, /\.week-heading h2\s*\{[^}]*flex-basis:\s*100%/s);
 });
 
 test("BAIL meter starts fresh per profile season and keeps prior seasons' counts separate", () => {

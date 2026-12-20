@@ -1039,7 +1039,7 @@ h1 {
 }
 
 .season-select {
-  width: 90px;
+  width: 96px;
   padding-right: 22px;
   padding-left: 8px;
 }
@@ -2830,11 +2830,29 @@ body.intensity-theme .myo-notes-button:focus-visible {
 
 @media (max-width: 480px) {
   .week-heading {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    gap: 4px;
   }
 
   .week-heading h2 {
-    flex-basis: 100%;
+    flex: 0 0 auto;
+    font-size: clamp(12px, 4vw, 14px);
+    white-space: nowrap;
+  }
+
+  .week-heading .week-select {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .week-heading #week-select {
+    width: 72px;
+    padding-right: 20px;
+    padding-left: 7px;
+  }
+
+  .week-heading .season-select {
+    width: 96px;
   }
 
   .storage-indicator .saved-label {
