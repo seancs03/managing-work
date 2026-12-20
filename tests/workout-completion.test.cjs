@@ -7,6 +7,9 @@ const source = fs.readFileSync("app.js", "utf8");
 const seasonProgramContext = vm.createContext({});
 vm.runInContext(fs.readFileSync("workout-season-2.js", "utf8"), seasonProgramContext);
 const seasonTwoProgram = JSON.parse(JSON.stringify(seasonProgramContext.WORKOUT_SEASON_2));
+const substitutionProgramContext = vm.createContext({ window: {} });
+vm.runInContext(fs.readFileSync("workout-substitutions.js", "utf8"), substitutionProgramContext);
+const workoutSubstitutions = JSON.parse(JSON.stringify(substitutionProgramContext.window.WORKOUT_SUBSTITUTIONS));
 test("refresh preserves active shadows but clears completed, removed and deleted workouts", () => {
   const refreshed = [
     { id: "active", status: "in-progress", shadowWorkoutId: "source" },
@@ -360,7 +363,7 @@ test("season selector only offers Seasons 1 and 2 at a compact width", () => {
   const styles = fs.readFileSync("styles.css", "utf8");
   assert.match(styles, /\.season-select\s*\{[^}]*width:\s*96px/s);
   assert.match(styles, /@media \(max-width: 480px\)\s*\{[\s\S]*?\.week-heading\s*\{[^}]*flex-wrap:\s*nowrap/s);
-  assert.match(styles, /\.week-heading #week-select\s*\{[^}]*width:\s*82px/s);
+  assert.match(styles, /\.week-heading #week-select\s*\{[^}]*width:\s*83px/s);
   assert.match(styles, /\.week-heading \.season-select\s*\{[^}]*width:\s*104px/s);
   assert.doesNotMatch(styles, /\.week-heading h2\s*\{[^}]*flex-basis:\s*100%/s);
 });
@@ -1372,6 +1375,35 @@ test("targets follow week, day and current position, including replacement exerc
   workout.exercises.push({});
   assert.equal(context.findExerciseTarget(workout, workout.exercises[7]), null);
   assert.equal(context.findExerciseTarget({ ...workout, title: "Unknown day" }, replacement), null);
+});
+
+test("prescribed substitutions match the Season 2 plan in both program blocks", () => {
+  const context = loadFunctions({ WORKOUT_SUBSTITUTIONS: workoutSubstitutions }, ["findExerciseSubstitutions"]);
+  for (const plan of seasonTwoProgram.workouts) {
+    const workout = { ...plan, season: 2 };
+    for (const [index, exercise] of workout.exercises.entries()) {
+      const substitutions = context.findExerciseSubstitutions(workout, exercise);
+      assert.ok(substitutions, `Missing substitutions for Week ${plan.week} ${plan.title}, exercise ${index + 1}`);
+      assert.equal(substitutions.prescribedExercise, exercise.name);
+      assert.equal(substitutions.options.length, 2);
+      assert.deepEqual(JSON.parse(JSON.stringify(substitutions.options.map((option) => option.label))), [
+        "Substitution 1", "Substitution 2",
+      ]);
+    }
+  }
+  const foundation = { season: 2, week: 1, title: "Upper day", exercises: [{ name: "45° Incline Barbell Press" }] };
+  const ramping = { season: 2, week: 6, title: "Upper day", exercises: [{ name: "45° Incline DB Press" }] };
+  assert.deepEqual(JSON.parse(JSON.stringify(context.findExerciseSubstitutions(foundation, foundation.exercises[0]).options.map((item) => item.name))), [
+    "45° Incline DB Press", "45° Incline Machine Press",
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.findExerciseSubstitutions(ramping, ramping.exercises[0]).options.map((item) => item.name))), [
+    "45° Incline Barbell Press", "45° Incline Machine Press",
+  ]);
+  assert.equal(context.findExerciseSubstitutions({ ...foundation, season: 1 }, foundation.exercises[0]), null);
+  assert.equal(context.findExerciseSubstitutions({ ...foundation, week: 13 }, foundation.exercises[0]), null);
+  assert.equal(context.findExerciseSubstitutions({ ...foundation, title: "Cardio day" }, foundation.exercises[0]), null);
+  const renamed = { name: "Custom exercise" };
+  assert.equal(context.findExerciseSubstitutions({ ...foundation, exercises: [renamed] }, renamed), null);
 });
 
 test("structural undo restores deleted weeks/exercises/sets with logs and preserves later logged edits", () => {

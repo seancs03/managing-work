@@ -2149,20 +2149,58 @@ body.intensity-theme .myo-notes-button:focus-visible {
   justify-content: space-between;
 }
 
+.exercise-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .exercise-info-button {
   width: 28px;
   height: 28px;
   padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 0;
   background: transparent;
   color: var(--theme-accent);
-  font: 700 15px "Manrope", sans-serif;
   cursor: pointer;
+}
+
+.exercise-info-button:not(.exercise-substitutions-button) {
+  font: 700 15px "Manrope", sans-serif;
 }
 
 .exercise-info-button:focus-visible {
   outline: 2px solid var(--theme-accent);
   outline-offset: 3px;
+}
+
+.exercise-substitutions-list {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.exercise-substitution-option {
+  padding-left: 2px;
+  color: var(--ink);
+}
+
+.exercise-substitution-option span {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.exercise-substitution-option strong {
+  display: block;
+  font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 #exercise-edit-form :is(input, textarea) {
@@ -2835,7 +2873,7 @@ body.intensity-theme .myo-notes-button:focus-visible {
 
   .week-heading {
     flex-wrap: nowrap;
-    gap: 3px;
+    gap: 4px;
   }
 
   .week-heading h2 {
@@ -2850,8 +2888,8 @@ body.intensity-theme .myo-notes-button:focus-visible {
   }
 
   .week-heading #week-select {
-    width: 82px;
-    padding-right: 20px;
+    width: 83px;
+    padding-right: 19px;
     padding-left: 7px;
   }
 

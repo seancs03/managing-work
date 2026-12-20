@@ -1237,6 +1237,26 @@ function findExerciseTarget(sourceWorkout, exercise) {
   return data?.targets?.[`${sourceWorkout.week}:${day}:${order}`] ?? null;
 }
 
+function findExerciseSubstitutions(sourceWorkout, exercise) {
+  const week = Number(sourceWorkout?.week);
+  if (sourceWorkout?.season !== 2 || !Number.isInteger(week) || week < 1 || week > 12) return null;
+  const title = sourceWorkout.title?.trim().toLowerCase().replace(/\s+day$/, "");
+  const day = title === "leg" ? "legs" : title;
+  const order = sourceWorkout.exercises?.indexOf(exercise) ?? -1;
+  if (order < 0) return null;
+  const block = week <= 5 ? "foundation" : "ramping";
+  const choices = globalThis.WORKOUT_SUBSTITUTIONS?.blocks?.[block]?.[day]?.[order];
+  if (!Array.isArray(choices)) return null;
+  const currentName = exercise.name?.trim().toLowerCase();
+  if (!currentName || !choices.some((name) => name.toLowerCase() === currentName)) return null;
+  return {
+    prescribedExercise: choices[0],
+    options: choices.slice(1)
+      .map((name, index) => ({ label: `Substitution ${index + 1}`, name }))
+      .filter((option) => option.name.toLowerCase() !== currentName),
+  };
+}
+
 const targetDialog = document.getElementById("target-dialog");
 let targetReturnFocus = null;
 function openTargetDialog(sourceWorkout, exercise, trigger) {
@@ -2652,7 +2672,17 @@ function renderExerciseCard(exercise, index) {
   infoButton.dataset.exerciseId = exercise.id;
   infoButton.title = "Machine / setup info";
   infoButton.setAttribute("aria-label", `View machine and setup info for ${exercise.name || "exercise"}`);
-  footer.append(infoButton);
+  const footerActions = createElement("div", "exercise-footer-actions");
+  const substitutionsButton = createElement("button", "exercise-info-button exercise-substitutions-button");
+  substitutionsButton.type = "button";
+  substitutionsButton.dataset.action = "exercise-substitutions";
+  substitutionsButton.dataset.exerciseId = exercise.id;
+  substitutionsButton.title = "Substitutions";
+  substitutionsButton.setAttribute("aria-label", `View substitutions for ${exercise.name || "exercise"}`);
+  substitutionsButton.setAttribute("aria-haspopup", "dialog");
+  substitutionsButton.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 8h17l-4-4m4 4-4 4M21 16H4l4 4m-4-4 4-4"/></svg>';
+  footerActions.append(substitutionsButton, infoButton);
+  footer.append(footerActions);
   card.append(header, tableWrap, footer);
   card.querySelectorAll("input[data-llp]").forEach((llpCheckbox) => {
     const setIndex = exercise.sets.findIndex((set) => set.id === llpCheckbox.dataset.setId);
@@ -3384,8 +3414,10 @@ exerciseList.addEventListener("input", (event) => {
 
 const exerciseEditDialog = document.getElementById("exercise-edit-dialog");
 const exerciseInfoDialog = document.getElementById("exercise-info-dialog");
+const exerciseSubstitutionsDialog = document.getElementById("exercise-substitutions-dialog");
 let exerciseEditContext = null;
 let exerciseInfoReturnFocus = null;
+let exerciseSubstitutionsReturnFocus = null;
 
 function openExerciseEditor(exercise, trigger) {
   exerciseEditContext = { workoutId: workout.id, exerciseId: exercise.id, trigger };
@@ -3440,6 +3472,36 @@ document.getElementById("close-exercise-info").addEventListener("click", () => e
 exerciseInfoDialog.addEventListener("close", () => {
   if (exerciseInfoReturnFocus?.isConnected) exerciseInfoReturnFocus.focus({ preventScroll: true });
   exerciseInfoReturnFocus = null;
+});
+
+function openExerciseSubstitutionsDialog(sourceWorkout, exercise, trigger) {
+  const result = findExerciseSubstitutions(sourceWorkout, exercise);
+  exerciseSubstitutionsReturnFocus = trigger;
+  const message = document.getElementById("exercise-substitutions-message");
+  const list = document.getElementById("exercise-substitutions-list");
+  list.replaceChildren();
+  if (result?.options.length) {
+    message.textContent = `Prescribed alternatives for ${result.prescribedExercise}:`;
+    result.options.forEach((option) => {
+      const item = createElement("li", "exercise-substitution-option");
+      item.append(createElement("span", "", option.label), createElement("strong", "", option.name));
+      list.append(item);
+    });
+  } else {
+    message.textContent = "No prescribed substitutions are listed for this exercise.";
+  }
+  exerciseSubstitutionsDialog.showModal();
+  document.getElementById("close-exercise-substitutions").focus({ preventScroll: true });
+}
+
+document.getElementById("close-exercise-substitutions").addEventListener("click", () => {
+  exerciseSubstitutionsDialog.close();
+});
+exerciseSubstitutionsDialog.addEventListener("close", () => {
+  if (exerciseSubstitutionsReturnFocus?.isConnected) {
+    exerciseSubstitutionsReturnFocus.focus({ preventScroll: true });
+  }
+  exerciseSubstitutionsReturnFocus = null;
 });
 
 function clearSetTechnique(set, field) {
@@ -3569,6 +3631,10 @@ exerciseList.addEventListener("click", (event) => {
       || "No machine / cable setup info added";
     exerciseInfoDialog.showModal();
     document.getElementById("close-exercise-info").focus({ preventScroll: true });
+    return;
+  }
+  if (button.dataset.action === "exercise-substitutions") {
+    openExerciseSubstitutionsDialog(workout, exercise, button);
     return;
   }
   if (button.dataset.action === "myo-notes") {
