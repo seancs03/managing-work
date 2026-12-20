@@ -2187,18 +2187,6 @@ body.intensity-theme .myo-notes-button:focus-visible {
 .exercise-substitution-option {
   padding-left: 2px;
   color: var(--ink);
-}
-
-.exercise-substitution-option span {
-  display: block;
-  margin-bottom: 2px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.exercise-substitution-option strong {
-  display: block;
-  font-weight: 700;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
