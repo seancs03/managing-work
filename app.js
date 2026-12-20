@@ -1250,10 +1250,7 @@ function findExerciseSubstitutions(sourceWorkout, exercise) {
   const currentName = exercise.name?.trim().toLowerCase();
   if (!currentName || !choices.some((name) => name.toLowerCase() === currentName)) return null;
   return {
-    prescribedExercise: choices[0],
-    options: choices.slice(1)
-      .map((name, index) => ({ label: `Substitution ${index + 1}`, name }))
-      .filter((option) => option.name.toLowerCase() !== currentName),
+    options: choices.slice(1).filter((name) => name.toLowerCase() !== currentName),
   };
 }
 
@@ -3481,13 +3478,13 @@ function openExerciseSubstitutionsDialog(sourceWorkout, exercise, trigger) {
   const list = document.getElementById("exercise-substitutions-list");
   list.replaceChildren();
   if (result?.options.length) {
-    message.textContent = `Prescribed alternatives for ${result.prescribedExercise}:`;
-    result.options.forEach((option) => {
-      const item = createElement("li", "exercise-substitution-option");
-      item.append(createElement("span", "", option.label), createElement("strong", "", option.name));
+    message.hidden = true;
+    result.options.forEach((name) => {
+      const item = createElement("li", "exercise-substitution-option", name);
       list.append(item);
     });
   } else {
+    message.hidden = false;
     message.textContent = "No prescribed substitutions are listed for this exercise.";
   }
   exerciseSubstitutionsDialog.showModal();

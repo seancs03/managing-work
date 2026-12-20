@@ -1384,19 +1384,16 @@ test("prescribed substitutions match the Season 2 plan in both program blocks", 
     for (const [index, exercise] of workout.exercises.entries()) {
       const substitutions = context.findExerciseSubstitutions(workout, exercise);
       assert.ok(substitutions, `Missing substitutions for Week ${plan.week} ${plan.title}, exercise ${index + 1}`);
-      assert.equal(substitutions.prescribedExercise, exercise.name);
       assert.equal(substitutions.options.length, 2);
-      assert.deepEqual(JSON.parse(JSON.stringify(substitutions.options.map((option) => option.label))), [
-        "Substitution 1", "Substitution 2",
-      ]);
+      assert.ok(substitutions.options.every((option) => typeof option === "string"));
     }
   }
   const foundation = { season: 2, week: 1, title: "Upper day", exercises: [{ name: "45° Incline Barbell Press" }] };
   const ramping = { season: 2, week: 6, title: "Upper day", exercises: [{ name: "45° Incline DB Press" }] };
-  assert.deepEqual(JSON.parse(JSON.stringify(context.findExerciseSubstitutions(foundation, foundation.exercises[0]).options.map((item) => item.name))), [
+  assert.deepEqual(JSON.parse(JSON.stringify(context.findExerciseSubstitutions(foundation, foundation.exercises[0]).options)), [
     "45° Incline DB Press", "45° Incline Machine Press",
   ]);
-  assert.deepEqual(JSON.parse(JSON.stringify(context.findExerciseSubstitutions(ramping, ramping.exercises[0]).options.map((item) => item.name))), [
+  assert.deepEqual(JSON.parse(JSON.stringify(context.findExerciseSubstitutions(ramping, ramping.exercises[0]).options)), [
     "45° Incline Barbell Press", "45° Incline Machine Press",
   ]);
   assert.equal(context.findExerciseSubstitutions({ ...foundation, season: 1 }, foundation.exercises[0]), null);
