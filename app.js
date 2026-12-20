@@ -691,11 +691,10 @@ function normalizeWorkout(source) {
     timerElapsedMs: Number.isFinite(source.timerElapsedMs) && source.timerElapsedMs >= 0
       ? source.timerElapsedMs
       : source.status === "in-progress" ? 0 : null,
-    timerStartedAt: source.status !== "in-progress" ? null
-      : source.timerStartedAt === null ? null
-        : Number.isFinite(source.timerStartedAt) && source.timerStartedAt >= 0
-          ? source.timerStartedAt
-          : Date.now(),
+    timerStartedAt: source.status === "in-progress"
+      && Number.isFinite(source.timerStartedAt) && source.timerStartedAt >= 0
+      ? source.timerStartedAt
+      : null,
     week: Number.isInteger(source.week) && source.week >= 1 && source.week <= 12 ? source.week : 1,
     createdAt: typeof source.createdAt === "string" && !Number.isNaN(Date.parse(source.createdAt))
       ? source.createdAt

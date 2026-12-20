@@ -63,6 +63,11 @@ active timer. Timer start times are saved with the workout, so elapsed rest
 includes time spent in another app or after reloading. Starting over, finishing
 the workout or bailing the exercise clears its timer.
 
+The workout clock advances only while the workout is in progress and has a
+valid start timestamp. Finishing freezes the elapsed duration. If a saved
+in-progress workout has a missing or invalid start timestamp, it reopens paused
+instead of assuming the clock should start again.
+
 ## Structural undo
 
 The workout header and action group wrap within the available width. Timer
