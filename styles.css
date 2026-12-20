@@ -2829,14 +2829,18 @@ body.intensity-theme .myo-notes-button:focus-visible {
     }
 
 @media (max-width: 480px) {
+  .workout-planner {
+    padding: 10px;
+  }
+
   .week-heading {
     flex-wrap: nowrap;
-    gap: 4px;
+    gap: 3px;
   }
 
   .week-heading h2 {
     flex: 0 0 auto;
-    font-size: clamp(12px, 4vw, 14px);
+    font-size: clamp(11px, 3.8vw, 13px);
     white-space: nowrap;
   }
 
@@ -2846,13 +2850,15 @@ body.intensity-theme .myo-notes-button:focus-visible {
   }
 
   .week-heading #week-select {
-    width: 72px;
+    width: 82px;
     padding-right: 20px;
     padding-left: 7px;
   }
 
   .week-heading .season-select {
-    width: 96px;
+    width: 104px;
+    padding-right: 22px;
+    padding-left: 7px;
   }
 
   .storage-indicator .saved-label {

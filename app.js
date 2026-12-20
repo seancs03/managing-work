@@ -96,6 +96,7 @@ let bailMeterSubscriptions = [];
 const bailMeterValues = { sean: 0, kick: 0 };
 const bailMeterAvailable = { sean: false, kick: false };
 const bailMeterSeasons = { sean: 1, kick: 1 };
+const bailMeterStates = { sean: null, kick: null };
 let pendingCloudState = null;
 let pendingCloudBaseState = null;
 let cloudBaseProfile = null;
@@ -118,10 +119,8 @@ function makeId() {
   return `id-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function getBailMeterSeason(state) {
-  if (state?.selectedSeason === 2) return 2;
-  const selectedWorkout = state?.workouts?.find((item) => item.id === state?.selectedWorkoutId);
-  return selectedWorkout?.season === 2 ? 2 : 1;
+function getBailMeterSeason() {
+  return Number.isInteger(selectedSeason) && selectedSeason >= 1 ? selectedSeason : 1;
 }
 
 function countBailedExercises(state, season = getBailMeterSeason(state)) {
@@ -134,6 +133,13 @@ function countBailedExercises(state, season = getBailMeterSeason(state)) {
 }
 
 function renderBailMeter() {
+  const season = getBailMeterSeason();
+  for (const profile of ["sean", "kick"]) {
+    bailMeterSeasons[profile] = season;
+    bailMeterValues[profile] = bailMeterAvailable[profile]
+      ? countBailedExercises(bailMeterStates[profile], season)
+      : 0;
+  }
   const maxCount = Math.max(bailMeterValues.sean, bailMeterValues.kick);
   for (const profile of ["sean", "kick"]) {
     const value = bailMeterValues[profile];
@@ -151,7 +157,7 @@ function renderBailMeter() {
   }
   bailMeterSection.setAttribute(
     "aria-label",
-    `BAIL meter, bailed exercises in each profile's selected season. Sean: ${bailMeterAvailable.sean ? `${bailMeterValues.sean} in Season ${bailMeterSeasons.sean}` : "unavailable"}. Kick: ${bailMeterAvailable.kick ? `${bailMeterValues.kick} in Season ${bailMeterSeasons.kick}` : "unavailable"}.`,
+    `BAIL meter, bailed exercises in Season ${season} for both profiles. Sean: ${bailMeterAvailable.sean ? bailMeterValues.sean : "unavailable"}. Kick: ${bailMeterAvailable.kick ? bailMeterValues.kick : "unavailable"}.`,
   );
 }
 
@@ -160,6 +166,8 @@ function resetBailMeter(profileAvailability = false) {
   bailMeterValues.kick = 0;
   bailMeterSeasons.sean = 1;
   bailMeterSeasons.kick = 1;
+  bailMeterStates.sean = null;
+  bailMeterStates.kick = null;
   bailMeterAvailable.sean = profileAvailability;
   bailMeterAvailable.kick = profileAvailability;
   renderBailMeter();
@@ -167,21 +175,18 @@ function resetBailMeter(profileAvailability = false) {
 
 function updateBailMeterFromCloud(profile, state, profileExists = true) {
   if (!profileExists) {
-    bailMeterValues[profile] = 0;
-    bailMeterSeasons[profile] = 1;
+    bailMeterStates[profile] = { workouts: [] };
     bailMeterAvailable[profile] = true;
     renderBailMeter();
     return;
   }
   if (!Array.isArray(state?.workouts)) {
-    bailMeterValues[profile] = 0;
-    bailMeterSeasons[profile] = getBailMeterSeason(state);
+    bailMeterStates[profile] = null;
     bailMeterAvailable[profile] = false;
     renderBailMeter();
     return;
   }
-  bailMeterSeasons[profile] = getBailMeterSeason(state);
-  bailMeterValues[profile] = countBailedExercises(state);
+  bailMeterStates[profile] = state;
   bailMeterAvailable[profile] = true;
   renderBailMeter();
 }
