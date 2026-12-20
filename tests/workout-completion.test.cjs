@@ -29,6 +29,7 @@ test("refresh preserves active shadows but clears completed, removed and deleted
     localStorage: { setItem() {} },
     loadWorkouts: () => ({ workouts: refreshed, selectedWorkoutId: "active", selectedWeek: 2 }),
     render() {}, storageModeLabel: {}, document: { getElementById: () => ({}) },
+    updateBailMeterFromCloud() {},
     showNotice(message) { throw new Error(message); },
   }, ["applyCloudState"]);
   assert.equal(context.applyCloudState({ workouts: refreshed }), true);
@@ -359,6 +360,35 @@ test("season selector only offers Seasons 1 and 2 at a compact width", () => {
   assert.match(fs.readFileSync("styles.css", "utf8"), /\.season-select\s*\{[^}]*width:\s*90px/s);
 });
 
+test("BAIL meter starts fresh per profile season and keeps prior seasons' counts separate", () => {
+  const bailMeterValues = { sean: 0, kick: 0 };
+  const bailMeterAvailable = { sean: false, kick: false };
+  const bailMeterSeasons = { sean: 1, kick: 1 };
+  let renders = 0;
+  const context = loadFunctions({
+    bailMeterValues, bailMeterAvailable, bailMeterSeasons,
+    renderBailMeter() { renders++; },
+  }, ["getBailMeterSeason", "countBailedExercises", "updateBailMeterFromCloud"]);
+  const state = {
+    selectedSeason: 2,
+    workouts: [
+      { season: 1, exercises: [{ bailed: true }, { bailed: true }] },
+      { season: 2, exercises: [{ bailed: true }, { bailed: false }] },
+    ],
+  };
+
+  context.updateBailMeterFromCloud("kick", state);
+  assert.equal(bailMeterValues.kick, 1);
+  assert.equal(bailMeterSeasons.kick, 2);
+  assert.equal(bailMeterAvailable.kick, true);
+
+  state.selectedSeason = 1;
+  context.updateBailMeterFromCloud("kick", state);
+  assert.equal(bailMeterValues.kick, 2);
+  assert.equal(bailMeterSeasons.kick, 1);
+  assert.equal(renders, 2);
+});
+
 test("saving a workout persists the selected season for later sessions", () => {
   const storage = new Map();
   const context = loadFunctions({
@@ -370,6 +400,7 @@ test("saving a workout persists the selected season for later sessions", () => {
       setItem: (key, value) => storage.set(key, value),
     },
     cloudEnabled: false, pendingStructuralUndo: null,
+    updateBailMeterFromCloud() {},
     setNoticeHidden() {}, updateUndoButton() {}, showNotice(message) { throw new Error(message); },
   }, ["readPendingCompletions", "serializeWorkoutState", "saveWorkout"]);
 
@@ -1017,13 +1048,14 @@ test("finish persists a retry record; reopening merges it without losing other c
       getItem: (key) => storage.get(key),
       setItem: (key, value) => storage.set(key, value),
     },
-    setNoticeHidden() {}, showNotice(message) { throw new Error(message); },
+    setNoticeHidden() {}, updateBailMeterFromCloud() {}, showNotice(message) { throw new Error(message); },
     scheduleCloudSave() {}, saveCloudState() {}, render() {},
     finishWorkoutDialog: { close() {} },
     document: { getElementById: () => ({}) },
     window: { clearTimeout() {} },
     Date: { now: () => 1100 },
-  }, ["getWorkoutElapsedMs", "readPendingCompletions", "mergePendingCompletions", "saveWorkout", "finishWorkout"]);
+  }, ["getWorkoutElapsedMs", "readPendingCompletions", "mergePendingCompletions",
+    "serializeWorkoutState", "saveWorkout", "finishWorkout"]);
   context.finishWorkout();
   assert.equal(finished.status, "completed");
   assert.equal(context.activeShadowWorkouts.has("a"), false);
@@ -1364,6 +1396,7 @@ test("structural undo is recorded separately and non-structural saves keep the p
     selectedSeason: 1,
     cloudEnabled: false,
     localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+    updateBailMeterFromCloud() {},
     setNoticeHidden() {}, updateUndoButton() {}, showNotice(message) { throw new Error(message); },
   }, ["readPendingCompletions", "serializeWorkoutState", "saveWorkout"]);
   context.saveWorkout();

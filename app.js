@@ -95,6 +95,7 @@ let activeCloudSubscription = null;
 let bailMeterSubscriptions = [];
 const bailMeterValues = { sean: 0, kick: 0 };
 const bailMeterAvailable = { sean: false, kick: false };
+const bailMeterSeasons = { sean: 1, kick: 1 };
 let pendingCloudState = null;
 let pendingCloudBaseState = null;
 let cloudBaseProfile = null;
@@ -117,10 +118,16 @@ function makeId() {
   return `id-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function countBailedExercises(state) {
+function getBailMeterSeason(state) {
+  if (state?.selectedSeason === 2) return 2;
+  const selectedWorkout = state?.workouts?.find((item) => item.id === state?.selectedWorkoutId);
+  return selectedWorkout?.season === 2 ? 2 : 1;
+}
+
+function countBailedExercises(state, season = getBailMeterSeason(state)) {
   if (!Array.isArray(state?.workouts)) return 0;
   return state.workouts.reduce((total, item) => (
-    total + (Array.isArray(item?.exercises)
+    total + ((item?.season ?? 1) === season && Array.isArray(item?.exercises)
       ? item.exercises.filter((exercise) => exercise?.bailed === true).length
       : 0)
   ), 0);
@@ -139,18 +146,20 @@ function renderBailMeter() {
       ? `${(value / maxCount) * 64}px`
       : "0px";
     bailMeterBars[profile].title = available
-      ? `${profile === "sean" ? "Sean" : "Kick"}: ${value} bailed exercises`
+      ? `${profile === "sean" ? "Sean" : "Kick"}: ${value} bailed exercises in Season ${bailMeterSeasons[profile]}`
       : `${profile === "sean" ? "Sean" : "Kick"}'s count is unavailable`;
   }
   bailMeterSection.setAttribute(
     "aria-label",
-    `BAIL meter, total bailed exercises across saved workouts. Sean: ${bailMeterAvailable.sean ? bailMeterValues.sean : "unavailable"}. Kick: ${bailMeterAvailable.kick ? bailMeterValues.kick : "unavailable"}.`,
+    `BAIL meter, bailed exercises in each profile's selected season. Sean: ${bailMeterAvailable.sean ? `${bailMeterValues.sean} in Season ${bailMeterSeasons.sean}` : "unavailable"}. Kick: ${bailMeterAvailable.kick ? `${bailMeterValues.kick} in Season ${bailMeterSeasons.kick}` : "unavailable"}.`,
   );
 }
 
 function resetBailMeter(profileAvailability = false) {
   bailMeterValues.sean = 0;
   bailMeterValues.kick = 0;
+  bailMeterSeasons.sean = 1;
+  bailMeterSeasons.kick = 1;
   bailMeterAvailable.sean = profileAvailability;
   bailMeterAvailable.kick = profileAvailability;
   renderBailMeter();
@@ -159,16 +168,19 @@ function resetBailMeter(profileAvailability = false) {
 function updateBailMeterFromCloud(profile, state, profileExists = true) {
   if (!profileExists) {
     bailMeterValues[profile] = 0;
+    bailMeterSeasons[profile] = 1;
     bailMeterAvailable[profile] = true;
     renderBailMeter();
     return;
   }
   if (!Array.isArray(state?.workouts)) {
     bailMeterValues[profile] = 0;
+    bailMeterSeasons[profile] = getBailMeterSeason(state);
     bailMeterAvailable[profile] = false;
     renderBailMeter();
     return;
   }
+  bailMeterSeasons[profile] = getBailMeterSeason(state);
   bailMeterValues[profile] = countBailedExercises(state);
   bailMeterAvailable[profile] = true;
   renderBailMeter();
@@ -1044,6 +1056,7 @@ function saveWorkout(completing = false) {
     });
     localStorage.setItem(`${storageKey}.pending-completions`, JSON.stringify(pending));
     localStorage.setItem(storageKey, JSON.stringify({ workouts, selectedWorkoutId, selectedWeek, selectedSeason }));
+    updateBailMeterFromCloud(selectedProfile, serializeWorkoutState());
     if (pendingStructuralUndo) {
       structuralUndoRecord = JSON.parse(JSON.stringify({
         ...pendingStructuralUndo, after: serializeWorkoutState(),
@@ -1644,6 +1657,7 @@ function applyCloudState(state) {
     selectedWeek = profileState.selectedWeek;
     selectedSeason = profileState.selectedSeason;
     workout = workouts.find((item) => item.id === selectedWorkoutId) ?? null;
+    updateBailMeterFromCloud(selectedProfile, profileState);
     render();
     storageModeLabel.textContent = "";
     document.getElementById("announcements").textContent = "Workout changes from the other device were loaded.";
@@ -1830,7 +1844,7 @@ function subscribeToCloudProfile(profile) {
       bailMeterBars[otherProfile].classList.toggle("is-stale", status !== "SUBSCRIBED");
       bailMeterBars[otherProfile].title = status === "SUBSCRIBED"
         ? bailMeterAvailable[otherProfile]
-          ? `${otherProfile === "sean" ? "Sean" : "Kick"}: ${bailMeterValues[otherProfile]} bailed exercises`
+          ? `${otherProfile === "sean" ? "Sean" : "Kick"}: ${bailMeterValues[otherProfile]} bailed exercises in Season ${bailMeterSeasons[otherProfile]}`
           : `${otherProfile === "sean" ? "Sean" : "Kick"}'s cloud count is unavailable`
         : `${otherProfile === "sean" ? "Sean" : "Kick"}'s live count is reconnecting`;
     });
@@ -1984,8 +1998,7 @@ async function activateProfile(profile) {
   workouts = profileState.workouts;
   if (!cloudEnabled) {
     resetBailMeter();
-    bailMeterValues[profile] = countBailedExercises({ workouts });
-    bailMeterAvailable[profile] = true;
+    updateBailMeterFromCloud(profile, profileState);
   }
   selectedWorkoutId = profileState.selectedWorkoutId;
   selectedWeek = profileState.selectedWeek;
