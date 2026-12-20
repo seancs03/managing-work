@@ -2823,6 +2823,14 @@ body.intensity-theme .myo-notes-button:focus-visible {
     }
 
 @media (max-width: 480px) {
+  .week-heading {
+    flex-wrap: wrap;
+  }
+
+  .week-heading h2 {
+    flex-basis: 100%;
+  }
+
   .storage-indicator .saved-label {
     position: absolute;
     width: 1px;
