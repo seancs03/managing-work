@@ -634,7 +634,7 @@ test("rest timers use target lower bounds, require a valid committed set and per
   }, [
     "getFieldError", "findExerciseTarget", "getRestRangeMs", "getRestThresholdMs",
     "isRestTimerSetComplete", "completeExerciseRestTimer",
-    "getExerciseRestElapsedMs", "normalizeWorkout",
+    "getExerciseRestElapsedMs", "getWorkoutElapsedMs", "normalizeWorkout",
   ]);
 
   assert.equal(context.getRestThresholdMs(workout, exercise), 180000);
@@ -662,6 +662,18 @@ test("rest timers use target lower bounds, require a valid committed set and per
   });
   assert.equal(restoredAfterSetDeletion.exercises[0].restTimer, null);
   assert.equal(context.normalizeWorkout({ ...workout, timerStartedAt: null }).timerStartedAt, null);
+  const missingWorkoutTimer = context.normalizeWorkout({
+    ...workout, timerElapsedMs: 120000, timerStartedAt: undefined,
+  });
+  assert.equal(missingWorkoutTimer.timerStartedAt, null);
+  assert.equal(context.getWorkoutElapsedMs(missingWorkoutTimer, 86401000), 120000);
+  const invalidWorkoutTimer = context.normalizeWorkout({
+    ...workout, timerElapsedMs: 120000, timerStartedAt: "1000",
+  });
+  assert.equal(invalidWorkoutTimer.timerStartedAt, null);
+  assert.equal(context.normalizeWorkout({
+    ...workout, status: "completed", timerStartedAt: 1000,
+  }).timerStartedAt, null);
   assert.equal(context.normalizeWorkout({
     ...workout,
     exercises: [{ ...exercise, restTimer: { setId: "set-1", startedAt: "1000" } }],
